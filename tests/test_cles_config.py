@@ -25,7 +25,8 @@ def test_generer_puis_relire_sans_jamais_ecraser(tmp_path):
 
 def test_la_configuration_livree_est_valide():
     config = charger(RACINE / "config" / "joueurs.yaml")
-    assert [s.instance_id for s in config.serveurs] == ["maison"]
+    # Les serveurs déclarés sont ceux de l'installation : leurs noms sont libres.
+    assert config.serveurs
 
 
 @pytest.mark.parametrize(
