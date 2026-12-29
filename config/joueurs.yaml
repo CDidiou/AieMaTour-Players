@@ -12,11 +12,14 @@ tickets:
 
 # Serveurs de jeu proposés aux joueurs.
 serveurs:
-  - instance_id: maison    # identity.instance_id du serveur de jeu
-    nom: AieMaTour
+  - instance_id: yoga    # identity.instance_id du serveur de jeu
+    nom: AieMaTour Maison
     # Adresses vues depuis les joueurs, essayées dans l'ordre. Pour jouer depuis un
     # autre appareil, mettre ici l'adresse réseau du serveur de jeu (ws://192.168.x.y:8765).
     adresses:
       - ws://127.0.0.1:8765
     invites_acceptes: true
     code_invite_requis: true   # affiché par le client ; le serveur de jeu décide
+  - instance_id: club
+    nom: AieMaTour du club
+    adresses: [wss://aiematour.duckdns.org:16880]
