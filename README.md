@@ -1,34 +1,54 @@
-# Contrat du serveur de joueurs (1.0)
+# AieMaTour-Players
 
-Ce dossier est le seul lien entre AieMaTour-Players, le serveur de jeu et le client. Il est **écrit à la main** (contrairement au reste de `contracts/`) et vit ici tant que le dépôt AieMaTour-Players n'existe pas ; il y sera alors déplacé.
+Serveur de joueurs d'AieMaTour. Tout client passe par lui : il y obtient la liste des serveurs de jeu et un **ticket**, qu'il présente ensuite au serveur de jeu. Pour l'instant : mode invité seulement (les comptes viendront plus tard).
 
-| Fichier | Contenu |
-| --- | --- |
-| `api.yaml` | API HTTPS du serveur de joueurs (OpenAPI 3.1) |
-| `ticket.schema.json` | contenu d'un ticket |
-| `exemples/` | clé publique d'exemple et tickets signés, valides et refusés |
+L'API et le format des tickets sont décrits dans [`contrat/`](contrat/README.md).
 
-## Ticket
+## Première installation
 
-Un JWT compact signé en Ed25519 : en-tête `{"alg": "EdDSA", "typ": "JWT", "kid": "..."}`. Le client le transmet sans le lire. Durée : 120 s.
+Il faut [uv](https://docs.astral.sh/uv/).
 
-## Vérification par le serveur de jeu
+```bash
+uv sync
+uv run aiematour-joueurs generer-cle
+```
 
-Dans cet ordre, la première règle non respectée donne le code d'erreur.
+La commande crée :
 
-| Règle | Code |
-| --- | --- |
-| Format JWT, `alg` égal à `EdDSA` (aucun autre), `kid` connu, signature exacte, `iss` et contenu conformes au schéma | `ticket_invalide` |
-| `aud` égal à l'identifiant de l'instance | `ticket_autre_instance` |
-| `exp` non dépassé et `iat` pas dans le futur, avec 30 s de tolérance ; `iat` non antérieur au démarrage de l'instance | `ticket_expire` |
-| `jti` jamais utilisé | `ticket_deja_utilise` |
+- `secrets/cle.pem` : la clé **privée**, qui signe les tickets. Elle reste sur cette machine et n'est pas versionnée ; la sauvegarder à part.
+- `cles_publiques/cle.pem` : la clé **publique**, à copier dans le dossier `config/cles/` de chaque serveur de jeu.
 
-Un ticket n'est consommé que si la connexion est acceptée : après un code d'accès faux, le même ticket resert.
+Puis, dans `config/joueurs.yaml`, mettre l'adresse de votre serveur de jeu telle que les joueurs la voient (par exemple `ws://192.168.1.20:8765`). `instance_id` doit être celui du serveur de jeu (`identity.instance_id`).
 
-## Exemples
+## Lancement
 
-Dans `exemples/tickets.json`, chaque cas donne l'heure à simuler (`horloge`, secondes Unix) et l'erreur attendue (`null` : accepté). La clé privée des exemples n'a pas été conservée ; les tests qui signent des tickets créent leur propre clé.
+```bash
+uv run aiematour-joueurs
+```
 
-## Résultats de duel
+Il écoute sur le port 8780. Vérification : <http://127.0.0.1:8780/v1/sante>. Dans le client, l'adresse à saisir est `http://<cette-machine>:8780`.
 
-Leur envoi sera ajouté à `api.yaml` à l'étape 7.
+## HTTPS
+
+`http://` convient au développement sur le réseau local seulement. Pour un accès depuis Internet, placer un proxy HTTPS devant, sur la même machine, par exemple Caddy :
+
+```text
+joueurs.example.org {
+    reverse_proxy 127.0.0.1:8780
+}
+```
+
+et mettre `reseau.ecoute: 127.0.0.1`. L'adresse des joueurs (`X-Forwarded-For`) n'est crue que si elle vient de ce proxy local.
+
+## Limites actuelles
+
+- 20 tickets invités par adresse et par tranche de 10 minutes, comptés en mémoire (remis à zéro au redémarrage).
+- La liste des serveurs de jeu est dans la configuration : la modifier demande un redémarrage.
+
+## Tests
+
+```bash
+uv run pytest
+uv run ruff check src tests
+uv run mypy
+```

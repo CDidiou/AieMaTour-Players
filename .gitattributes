@@ -1,0 +1,6 @@
+*.py   text
+*.yaml text
+*.yml  text
+*.toml text
+*.md   text
+*.pem  text eol=lf
