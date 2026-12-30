@@ -14,7 +14,12 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from aiematour_joueurs.annuaire import Annuaire, autorise
-from aiematour_joueurs.comptes import Compte, DepotComptes
+from aiematour_joueurs.comptes import (
+    MOT_DE_PASSE_MAX,
+    MOT_DE_PASSE_MIN,
+    Compte,
+    DepotComptes,
+)
 from aiematour_joueurs.config import IDENTIFIANT_INSTANCE
 from aiematour_joueurs.limites import LimiteParAdresse
 from aiematour_joueurs.tickets import Emetteur
@@ -34,7 +39,7 @@ class DemandeSession(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     identifiant: str = Field(min_length=1, max_length=64)
-    mot_de_passe: str = Field(min_length=8, max_length=128)
+    mot_de_passe: str = Field(min_length=MOT_DE_PASSE_MIN, max_length=MOT_DE_PASSE_MAX)
 
 
 class DemandeTicket(BaseModel):

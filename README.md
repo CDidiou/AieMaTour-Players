@@ -41,7 +41,7 @@ uv run aiematour-joueurs compte activer alice
 uv run aiematour-joueurs compte deconnecter alice              # ferme ses sessions
 ```
 
-Identifiant : 3 à 32 caractères (`a-z`, `0-9`, `.`, `_`, `-`). Mot de passe : 8 à 128 caractères. Le pseudo, affiché en jeu, est unique et ne commence pas par « Invité ».
+Identifiant : 3 à 32 caractères (`a-z`, `0-9`, `.`, `_`, `-`). Mot de passe : 4 à 128 caractères. Le pseudo, affiché en jeu, est unique et ne commence pas par « Invité ».
 
 La base est `donnees/joueurs.db` : mots de passe hachés (Argon2) et empreintes des sessions (90 jours). La sauvegarder ; elle n'est pas versionnée.
 

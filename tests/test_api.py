@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from aiematour_joueurs.annuaire import Annuaire
 from aiematour_joueurs.api import creer_application
-from aiematour_joueurs.comptes import DUREE_SESSION_S, DepotComptes
+from aiematour_joueurs.comptes import DUREE_SESSION_S, MOT_DE_PASSE_MIN, DepotComptes
 from aiematour_joueurs.config import Instance
 from aiematour_joueurs.limites import LimiteParAdresse
 from aiematour_joueurs.tickets import Emetteur
@@ -301,3 +301,11 @@ def test_instance_privee_reservee_a_ses_comptes():
 def test_en_tete_invalide(entete):
     reponse = _demander(_client(), Authorization=entete)
     assert (reponse.status_code, reponse.json()["code"]) == (401, "session_invalide")
+
+
+def test_mot_de_passe_le_plus_court_accepte(tmp_path):
+    """La commande et l'API appliquent la même longueur minimale."""
+    court = "x" * MOT_DE_PASSE_MIN
+    depot = _depot(tmp_path)
+    depot.ajouter("court", "Court", court)
+    assert _entrer(_client(depot=depot), "court", court).status_code == 200
