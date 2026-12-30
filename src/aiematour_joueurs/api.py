@@ -1,6 +1,7 @@
-"""API HTTP (``contrat/api.yaml``), en mode invité uniquement."""
+"""API HTTP (``contrat/api.yaml``)."""
 
-from __future__ import annotations
+# Pas de « from __future__ import annotations » : FastAPI doit lire les annotations
+# qui désignent les dépendances locales à ``creer_application``.
 
 import ipaddress
 import logging
@@ -12,7 +13,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from aiematour_joueurs.annuaire import Annuaire
+from aiematour_joueurs.annuaire import Annuaire, autorise
+from aiematour_joueurs.comptes import Compte, DepotComptes
 from aiematour_joueurs.config import IDENTIFIANT_INSTANCE
 from aiematour_joueurs.limites import LimiteParAdresse
 from aiematour_joueurs.tickets import Emetteur
@@ -26,6 +28,13 @@ class Refus(Exception):
         self.statut = statut
         self.code = code
         self.message = message
+
+
+class DemandeSession(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    identifiant: str = Field(min_length=1, max_length=64)
+    mot_de_passe: str = Field(min_length=8, max_length=128)
 
 
 class DemandeTicket(BaseModel):
@@ -55,21 +64,38 @@ def _est_cette_machine(adresse: str) -> bool:
         return False
 
 
-def sans_session(request: Request) -> None:
-    """Les comptes n'existent pas encore : aucune session ne peut être valide.
-
-    Refuser évite qu'un client croie jouer avec son compte en étant invité.
-    """
-    if "authorization" in request.headers:
-        raise Refus(401, "session_invalide", "Session invalide.")
-
-
 def _erreur(statut: int, code: str, message: str) -> JSONResponse:
     return JSONResponse({"code": code, "message": message}, status_code=statut)
 
 
+def _date(instant: int) -> str:
+    return datetime.fromtimestamp(instant, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _profil(compte: Compte) -> dict[str, object]:
+    return {
+        "compte_id": compte.compte_id,
+        "pseudo": compte.pseudo,
+        # Les résultats des duels seront enregistrés à l'étape 7.
+        "statistiques": {
+            "victoires": 0,
+            "defaites": 0,
+            "egalites": 0,
+            "interruptions": 0,
+        },
+    }
+
+
+def _session_invalide() -> Refus:
+    return Refus(401, "session_invalide", "Session expirée ou fermée.")
+
+
 def creer_application(
-    annuaire: Annuaire, emetteur: Emetteur, limite: LimiteParAdresse
+    annuaire: Annuaire,
+    emetteur: Emetteur,
+    limite_invites: LimiteParAdresse,
+    comptes: DepotComptes,
+    limite_essais: LimiteParAdresse,
 ) -> FastAPI:
     app = FastAPI(title="AieMaTour - serveur de joueurs", openapi_url=None)
 
@@ -81,31 +107,115 @@ def creer_application(
     async def mal_formee(_: Request, __: RequestValidationError) -> JSONResponse:
         return _erreur(400, "requete_invalide", "Demande mal formée.")
 
+    def jeton_presente(request: Request) -> str | None:
+        """La session de l'en-tête ``Authorization`` ; ``None`` sans en-tête."""
+        entete = request.headers.get("authorization")
+        if entete is None:
+            return None
+        genre, _, jeton = entete.partition(" ")
+        if genre.lower() != "bearer" or not jeton.strip():
+            raise _session_invalide()
+        return jeton.strip()
+
+    def compte_facultatif(
+        jeton: Annotated[str | None, Depends(jeton_presente)],
+    ) -> Compte | None:
+        """Invité sans en-tête ; un en-tête invalide ne retombe pas en invité."""
+        if jeton is None:
+            return None
+        compte = comptes.compte_de_session(jeton)
+        if compte is None:
+            raise _session_invalide()
+        return compte
+
+    def compte_exige(
+        compte: Annotated[Compte | None, Depends(compte_facultatif)],
+    ) -> Compte:
+        if compte is None:
+            raise _session_invalide()
+        return compte
+
+    Facultatif = Annotated[Compte | None, Depends(compte_facultatif)]
+    Adresse = Annotated[str, Depends(adresse_client)]
+
     @app.get("/v1/sante")
     async def sante() -> dict[str, str]:
         return {"etat": "ok"}
 
-    @app.get("/v1/serveurs", dependencies=[Depends(sans_session)])
-    async def serveurs() -> dict[str, list[dict]]:
-        return {"serveurs": [s.model_dump() for s in annuaire.pour_invite()]}
+    # Fonctions non « async » : la base et le hachage travaillent hors de la boucle.
+    @app.post("/v1/sessions")
+    def ouvrir_session(demande: DemandeSession, adresse: Adresse) -> dict[str, object]:
+        # L'essai est compté avant la vérification (pas de rafale parallèle), puis
+        # rendu s'il réussit : seuls les échecs restent.
+        if not limite_essais.autoriser(adresse):
+            raise Refus(429, "trop_de_demandes", "Trop d'essais, patientez une minute.")
+        ouverte = comptes.ouvrir_session(demande.identifiant, demande.mot_de_passe)
+        if ouverte is None:
+            logger.warning("Connexion refusée depuis %s", adresse)
+            raise Refus(
+                401, "identifiants_invalides", "Identifiant ou mot de passe incorrect."
+            )
+        limite_essais.rendre(adresse)
+        session, expire_a, compte = ouverte
+        logger.info("Session ouverte pour %s (%s)", compte.identifiant, adresse)
+        return {
+            "session": session,
+            "expire_le": _date(expire_a),
+            "profil": _profil(compte),
+        }
 
-    @app.post("/v1/tickets", dependencies=[Depends(sans_session)])
-    async def tickets(
-        demande: DemandeTicket, adresse: Annotated[str, Depends(adresse_client)]
+    @app.delete("/v1/sessions/courante", status_code=204)
+    def fermer_session(
+        jeton: Annotated[str | None, Depends(jeton_presente)],
+        _: Annotated[Compte, Depends(compte_exige)],
+    ) -> None:
+        assert jeton is not None  # garanti par compte_exige
+        comptes.fermer_session(jeton)
+
+    @app.get("/v1/moi")
+    def moi(compte: Annotated[Compte, Depends(compte_exige)]) -> dict[str, object]:
+        return _profil(compte)
+
+    @app.get("/v1/serveurs")
+    def serveurs(compte: Facultatif) -> dict[str, list[dict]]:
+        # La liste des comptes autorisés ne sort jamais du serveur.
+        return {
+            "serveurs": [
+                s.model_dump(exclude={"comptes_autorises"})
+                for s in annuaire.pour(compte)
+            ]
+        }
+
+    @app.post("/v1/tickets")
+    def tickets(
+        demande: DemandeTicket, compte: Facultatif, adresse: Adresse
     ) -> dict[str, object]:
         instance = annuaire.trouver(demande.instance_id)
         if instance is None:
             raise Refus(404, "instance_inconnue", "Ce serveur de jeu est inconnu.")
-        if not instance.invites_acceptes:
-            raise Refus(403, "invites_refuses", "Ce serveur refuse les invités.")
-        if not limite.autoriser(adresse):
-            raise Refus(429, "trop_de_demandes", "Trop de demandes, patientez.")
-        ticket, expire_a = emetteur.invite(instance.instance_id)
-        logger.info("Ticket invité pour %s (%s)", instance.instance_id, adresse)
-        date = datetime.fromtimestamp(expire_a, UTC)
+        if compte is None:
+            if not instance.invites_acceptes:
+                raise Refus(403, "invites_refuses", "Ce serveur refuse les invités.")
+            if not limite_invites.autoriser(adresse):
+                raise Refus(429, "trop_de_demandes", "Trop de demandes, patientez.")
+            ticket, expire_a = emetteur.invite(instance.instance_id)
+        else:
+            if not autorise(instance, compte):
+                raise Refus(
+                    403, "instance_non_autorisee", "Ce serveur ne vous est pas ouvert."
+                )
+            ticket, expire_a = emetteur.compte(
+                instance.instance_id, compte.compte_id, compte.pseudo
+            )
+        logger.info(
+            "Ticket %s pour %s (%s)",
+            "invité" if compte is None else f"de {compte.identifiant}",
+            instance.instance_id,
+            adresse,
+        )
         return {
             "ticket": ticket,
-            "expire_le": date.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "expire_le": _date(expire_a),
             "adresses": instance.adresses,
         }
 

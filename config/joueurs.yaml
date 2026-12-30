@@ -10,6 +10,9 @@ tickets:
   cle_privee: secrets/cle.pem
   invites_par_10_min: 20   # par adresse
 
+donnees:
+  base: donnees/joueurs.db   # comptes et sessions : à sauvegarder, jamais à partager
+
 # Serveurs de jeu proposés aux joueurs.
 serveurs:
   - instance_id: yoga    # identity.instance_id du serveur de jeu
@@ -23,3 +26,10 @@ serveurs:
   - instance_id: club
     nom: AieMaTour du club
     adresses: [wss://aiematour.duckdns.org:16880]
+
+# Instance privée : réservée à certains comptes (identifiants), fermée aux invités.
+#  - instance_id: famille
+#    nom: Entre nous
+#    adresses: [wss://jeu.example.org]
+#    invites_acceptes: false
+#    comptes_autorises: [alice, bob]

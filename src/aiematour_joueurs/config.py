@@ -6,7 +6,14 @@ from pathlib import Path
 from typing import Annotated
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 IDENTIFIANT_INSTANCE = r"^[a-z0-9-]{3,32}$"
 
@@ -30,6 +37,11 @@ class Tickets(_Strict):
     invites_par_10_min: int = Field(default=20, ge=1)
 
 
+class Donnees(_Strict):
+    # Comptes et sessions ; relatif au dossier de lancement.
+    base: str = Field(default="donnees/joueurs.db", min_length=1)
+
+
 class Instance(_Strict):
     instance_id: str = Field(pattern=IDENTIFIANT_INSTANCE)
     nom: str = Field(min_length=1, max_length=64)
@@ -37,11 +49,29 @@ class Instance(_Strict):
     adresses: list[Annotated[str, Field(pattern=r"^wss?://\S+$")]] = Field(min_length=1)
     invites_acceptes: bool = True
     code_invite_requis: bool = True
+    # Instance privée : les seuls identifiants admis. Absent : tous les comptes.
+    comptes_autorises: list[str] | None = None
+
+    @field_validator("comptes_autorises")
+    @classmethod
+    def identifiants_normalises(cls, noms: list[str] | None) -> list[str] | None:
+        return None if noms is None else [n.strip().lower() for n in noms]
+
+    @model_validator(mode="after")
+    def privee_sans_invites(self) -> Instance:
+        # Sinon un compte non autorisé n'aurait qu'à entrer en invité.
+        if self.comptes_autorises is not None and self.invites_acceptes:
+            raise ValueError(
+                f"{self.instance_id} : une instance privée (comptes_autorises) "
+                "doit avoir « invites_acceptes: false »"
+            )
+        return self
 
 
 class Config(_Strict):
     reseau: Reseau = Reseau()
     tickets: Tickets = Tickets()
+    donnees: Donnees = Donnees()
     serveurs: list[Instance] = []
 
     @model_validator(mode="after")

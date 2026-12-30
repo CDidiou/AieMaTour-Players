@@ -27,13 +27,21 @@ class Emetteur:
 
     def invite(self, instance_id: str) -> tuple[str, int]:
         """Ticket invité pour une instance, avec son heure d'expiration (Unix)."""
+        return self._signer(instance_id, {"sub": secrets.token_hex(16)}, "invite")
+
+    def compte(self, instance_id: str, compte_id: str, pseudo: str) -> tuple[str, int]:
+        return self._signer(instance_id, {"sub": compte_id, "pseudo": pseudo}, "compte")
+
+    def _signer(
+        self, instance_id: str, joueur: dict[str, str], genre: str
+    ) -> tuple[str, int]:
         maintenant = int(self._horloge())
         expire_a = maintenant + DUREE_S
         contenu = {
             "iss": EMETTEUR,
             "aud": instance_id,
-            "sub": secrets.token_hex(16),
-            "type": "invite",
+            **joueur,
+            "type": genre,
             "iat": maintenant,
             "exp": expire_a,
             "jti": secrets.token_hex(16),

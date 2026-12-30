@@ -1,8 +1,9 @@
-"""Commandes ``aiematour-joueurs`` : servir (par défaut) ou créer les clés."""
+"""Commandes ``aiematour-joueurs`` : servir (par défaut), clés et comptes."""
 
 from __future__ import annotations
 
 import argparse
+import getpass
 import logging
 import os
 import sys
@@ -13,6 +14,7 @@ import uvicorn
 from aiematour_joueurs import cles
 from aiematour_joueurs.annuaire import Annuaire
 from aiematour_joueurs.api import creer_application
+from aiematour_joueurs.comptes import DepotComptes, ErreurCompte
 from aiematour_joueurs.config import Config, ErreurConfig, charger
 from aiematour_joueurs.limites import LimiteParAdresse
 from aiematour_joueurs.tickets import Emetteur
@@ -21,6 +23,7 @@ logger = logging.getLogger("aiematour_joueurs")
 
 CONFIG_PAR_DEFAUT = "config/joueurs.yaml"
 DOSSIER_PUBLIC = "cles_publiques"
+ESSAIS_PAR_MINUTE = 5
 
 
 def _arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -30,10 +33,58 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
         type=Path,
         default=Path(os.environ.get("AIEMATOUR_JOUEURS_CONFIG", CONFIG_PAR_DEFAUT)),
     )
-    analyseur.add_argument(
-        "commande", nargs="?", choices=["servir", "generer-cle"], default="servir"
-    )
+    commandes = analyseur.add_subparsers(dest="commande")
+    commandes.add_parser("servir", help="lancer le serveur (par défaut)")
+    commandes.add_parser("generer-cle", help="créer la clé de signature")
+    compte = commandes.add_parser("compte", help="gérer les comptes")
+    actions = compte.add_subparsers(dest="action", required=True)
+    ajouter = actions.add_parser("ajouter", help="créer un compte")
+    ajouter.add_argument("identifiant")
+    ajouter.add_argument("--pseudo", help="nom affiché en jeu (sinon l'identifiant)")
+    actions.add_parser("lister", help="lister les comptes")
+    for nom, aide in (
+        ("mot-de-passe", "changer le mot de passe et fermer les sessions"),
+        ("desactiver", "interdire le compte et fermer les sessions"),
+        ("activer", "rétablir un compte désactivé"),
+        ("deconnecter", "fermer les sessions"),
+    ):
+        actions.add_parser(nom, help=aide).add_argument("identifiant")
     return analyseur.parse_args(argv)
+
+
+def _demander_mot_de_passe() -> str:
+    """Saisi sans écho ; la variable d'environnement sert aux scripts et aux tests."""
+    impose = os.environ.get("AIEMATOUR_MOT_DE_PASSE")
+    if impose is not None:
+        return impose
+    mot_de_passe = getpass.getpass("Mot de passe : ")
+    if getpass.getpass("Encore une fois : ") != mot_de_passe:
+        raise ErreurCompte("Les deux saisies diffèrent : rien n'a été modifié.")
+    return mot_de_passe
+
+
+def _compte(config: Config, arguments: argparse.Namespace) -> None:
+    depot = DepotComptes(Path(config.donnees.base))
+    match arguments.action:
+        case "ajouter":
+            pseudo = arguments.pseudo or arguments.identifiant
+            compte = depot.ajouter(
+                arguments.identifiant, pseudo, _demander_mot_de_passe()
+            )
+            print(f"Compte créé : {compte.identifiant} (pseudo « {compte.pseudo} »)")
+        case "lister":
+            for compte in depot.lister():
+                etat = "" if compte.actif else "  [désactivé]"
+                print(f"{compte.identifiant:<32} {compte.pseudo}{etat}")
+        case "mot-de-passe":
+            depot.changer_mot_de_passe(arguments.identifiant, _demander_mot_de_passe())
+            print("Mot de passe changé, sessions fermées.")
+        case "desactiver" | "activer":
+            depot.activer(arguments.identifiant, arguments.action == "activer")
+            print("Fait.")
+        case "deconnecter":
+            depot.deconnecter(arguments.identifiant)
+            print("Sessions fermées.")
 
 
 def _generer(config: Config) -> None:
@@ -61,6 +112,8 @@ def _servir(config: Config) -> None:
         Annuaire(config.serveurs),
         Emetteur(privee.stem, cle),
         LimiteParAdresse(config.tickets.invites_par_10_min),
+        DepotComptes(Path(config.donnees.base)),
+        LimiteParAdresse(ESSAIS_PAR_MINUTE, 60.0),
     )
     uvicorn.run(
         app,
@@ -82,6 +135,8 @@ def main(argv: list[str] | None = None) -> None:
         config = charger(arguments.config)
         if arguments.commande == "generer-cle":
             _generer(config)
+        elif arguments.commande == "compte":
+            _compte(config, arguments)
         else:
             _servir(config)
     except (ErreurConfig, ValueError) as erreur:

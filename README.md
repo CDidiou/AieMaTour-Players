@@ -1,6 +1,6 @@
 # AieMaTour-Players
 
-Serveur de joueurs d'AieMaTour. Tout client passe par lui : il y obtient la liste des serveurs de jeu et un **ticket**, qu'il présente ensuite au serveur de jeu. Pour l'instant : mode invité seulement (les comptes viendront plus tard).
+Serveur de joueurs d'AieMaTour. Tout client passe par lui : il y obtient la liste des serveurs de jeu et un **ticket**, qu'il présente ensuite au serveur de jeu. Il gère les comptes et accueille les invités. Les statistiques des duels restent à zéro tant que les serveurs de jeu n'envoient pas leurs résultats.
 
 L'API et le format des tickets sont décrits dans [`contrat/`](contrat/README.md).
 
@@ -28,9 +28,40 @@ uv run aiematour-joueurs
 
 Il écoute sur le port 8780. Vérification : <http://127.0.0.1:8780/v1/sante>. Dans le client, l'adresse à saisir est `http://<cette-machine>:8780`.
 
+## Comptes
+
+Ils sont créés par l'administrateur, sur cette machine ; le serveur peut tourner pendant ce temps.
+
+```bash
+uv run aiematour-joueurs compte ajouter alice --pseudo Alice   # demande le mot de passe
+uv run aiematour-joueurs compte lister
+uv run aiematour-joueurs compte mot-de-passe alice             # ferme ses sessions
+uv run aiematour-joueurs compte desactiver alice               # ferme ses sessions
+uv run aiematour-joueurs compte activer alice
+uv run aiematour-joueurs compte deconnecter alice              # ferme ses sessions
+```
+
+Identifiant : 3 à 32 caractères (`a-z`, `0-9`, `.`, `_`, `-`). Mot de passe : 8 à 128 caractères. Le pseudo, affiché en jeu, est unique et ne commence pas par « Invité ».
+
+La base est `donnees/joueurs.db` : mots de passe hachés (Argon2) et empreintes des sessions (90 jours). La sauvegarder ; elle n'est pas versionnée.
+
+## Instance privée
+
+Dans `config/joueurs.yaml`, réserver un serveur de jeu à certains comptes :
+
+```yaml
+  - instance_id: famille
+    nom: Entre nous
+    adresses: [wss://jeu.example.org]
+    invites_acceptes: false
+    comptes_autorises: [alice, bob]   # identifiants, pas pseudos
+```
+
+Les autres ne le voient pas et n'obtiennent pas de ticket pour lui.
+
 ## HTTPS
 
-`http://` convient au développement sur le réseau local seulement. Pour un accès depuis Internet, placer un proxy HTTPS devant, sur la même machine, par exemple Caddy :
+`http://` convient au développement sur le réseau local seulement : mot de passe et session y circulent en clair. Le client refuse d'ailleurs de se connecter à un compte en `http://` hors du réseau local. Pour un accès depuis Internet, placer un proxy HTTPS devant, sur la même machine, par exemple Caddy :
 
 ```text
 joueurs.example.org {
@@ -42,7 +73,7 @@ et mettre `reseau.ecoute: 127.0.0.1`. L'adresse des joueurs (`X-Forwarded-For`) 
 
 ## Limites actuelles
 
-- 20 tickets invités par adresse et par tranche de 10 minutes, comptés en mémoire (remis à zéro au redémarrage).
+- 20 tickets invités par adresse et par tranche de 10 minutes, et 5 mots de passe faux par minute, comptés en mémoire (remis à zéro au redémarrage).
 - La liste des serveurs de jeu est dans la configuration : la modifier demande un redémarrage.
 
 ## Tests

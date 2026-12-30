@@ -33,10 +33,18 @@ class LimiteParAdresse:
         dates.append(maintenant)
         return True
 
+    def rendre(self, adresse: str) -> None:
+        """Décompte la dernière demande : elle a réussi, ce n'était pas un essai."""
+        dates = self._demandes.get(adresse)
+        if dates:
+            dates.pop()
+
     def _menage(self, maintenant: float) -> None:
         """Oublie de temps en temps les adresses qui ne demandent plus rien."""
         if maintenant < self._prochain_menage:
             return
         self._prochain_menage = maintenant + self.fenetre_s
         limite = maintenant - self.fenetre_s
-        self._demandes = {a: d for a, d in self._demandes.items() if d[-1] > limite}
+        self._demandes = {
+            a: d for a, d in self._demandes.items() if d and d[-1] > limite
+        }
