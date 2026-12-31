@@ -23,6 +23,9 @@ serveurs:
       - ws://127.0.0.1:8765
     invites_acceptes: true
     code_invite_requis: true   # affiché par le client ; le serveur de jeu décide
+    # Résultats des duels : clé publique créée par « aiematour-serveur --generer-cle »
+    # sur le serveur de jeu, puis copiée ici. Sans elle, ses résultats sont refusés.
+    # cle_publique: cles_instances/yoga.pem
   - instance_id: club
     nom: AieMaTour du club
     adresses: [wss://aiematour.duckdns.org:16880]

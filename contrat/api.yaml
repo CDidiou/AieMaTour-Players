@@ -125,6 +125,41 @@ paths:
         "403": {$ref: "#/components/responses/Erreur"}
         "404": {$ref: "#/components/responses/Erreur"}
         "429": {$ref: "#/components/responses/Erreur"}
+  /v1/resultats:
+    post:
+      summary: Transmettre le résultat d'un duel (serveur de jeu)
+      description: >
+        Le résultat est un JWT compact signé en Ed25519 avec la clé privée de
+        l'instance, en-tête « kid » égal à l'instance_id ; contenu décrit par
+        resultat.schema.json. Il n'expire pas. Il est enregistré une seule fois
+        par couple (instance_id, partie_id) : une retransmission reçoit 200.
+        L'instance ne retire un résultat de sa file que sur 200, 400
+        (requete_invalide) ou 422 (resultat_refuse), ces deux derniers étant
+        définitifs ; dans tous les autres cas elle réessaie.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [resultat]
+              properties:
+                resultat: {type: string, minLength: 1, maxLength: 4096}
+      responses:
+        "200":
+          description: Résultat pris en compte
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [etat]
+                properties:
+                  etat: {enum: [enregistre, deja_enregistre]}
+        "400": {$ref: "#/components/responses/Erreur"}
+        "401": {$ref: "#/components/responses/Erreur"}
+        "422": {$ref: "#/components/responses/Erreur"}
 components:
   securitySchemes:
     session: {type: http, scheme: bearer}
@@ -176,6 +211,8 @@ components:
             - instance_non_autorisee
             - invites_refuses
             - trop_de_demandes
+            - signature_invalide
+            - resultat_refuse
         message: {type: string}
   responses:
     Erreur:

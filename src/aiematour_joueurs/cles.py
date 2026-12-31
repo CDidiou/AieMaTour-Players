@@ -6,7 +6,10 @@ import os
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
 
 
 def generer(chemin_prive: Path, dossier_public: Path) -> Path:
@@ -43,4 +46,11 @@ def charger_privee(chemin: Path) -> Ed25519PrivateKey:
     cle = serialization.load_pem_private_key(chemin.read_bytes(), password=None)
     if not isinstance(cle, Ed25519PrivateKey):
         raise ValueError(f"{chemin} n'est pas une clé privée Ed25519.")  # noqa: TRY004
+    return cle
+
+
+def charger_publique(chemin: Path) -> Ed25519PublicKey:
+    cle = serialization.load_pem_public_key(chemin.read_bytes())
+    if not isinstance(cle, Ed25519PublicKey):
+        raise ValueError(f"{chemin} n'est pas une clé publique Ed25519.")  # noqa: TRY004
     return cle

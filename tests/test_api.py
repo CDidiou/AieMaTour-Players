@@ -17,6 +17,7 @@ from aiematour_joueurs.api import creer_application
 from aiematour_joueurs.comptes import DUREE_SESSION_S, MOT_DE_PASSE_MIN, DepotComptes
 from aiematour_joueurs.config import Instance
 from aiematour_joueurs.limites import LimiteParAdresse
+from aiematour_joueurs.resultats import JournalResultats
 from aiematour_joueurs.tickets import Emetteur
 
 CONTRAT = Path(__file__).parents[1] / "contrat"
@@ -47,7 +48,13 @@ def _depot(dossier, **options):
 
 
 def _client(
-    maximum=20, adresse="192.168.1.5", horloge=None, depot=None, instances=None
+    maximum=20,
+    adresse="192.168.1.5",
+    horloge=None,
+    depot=None,
+    instances=None,
+    journal=None,
+    cles=None,
 ):
     options = {} if horloge is None else {"horloge": horloge}
     app = creer_application(
@@ -56,6 +63,8 @@ def _client(
         LimiteParAdresse(maximum, **options),
         depot or _depot(Path(tempfile.mkdtemp())),
         LimiteParAdresse(5, 60.0, **options),
+        journal or JournalResultats(Path(tempfile.mkdtemp()) / "journal.db"),
+        cles or {},
     )
     return TestClient(app, client=(adresse, 50000))
 

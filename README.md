@@ -1,6 +1,6 @@
 # AieMaTour-Players
 
-Serveur de joueurs d'AieMaTour. Tout client passe par lui : il y obtient la liste des serveurs de jeu et un **ticket**, qu'il présente ensuite au serveur de jeu. Il gère les comptes et accueille les invités. Les statistiques des duels restent à zéro tant que les serveurs de jeu n'envoient pas leurs résultats.
+Serveur de joueurs d'AieMaTour. Tout client passe par lui : il y obtient la liste des serveurs de jeu et un **ticket**, qu'il présente ensuite au serveur de jeu. Il gère les comptes, accueille les invités et tient les statistiques des duels à partir des résultats que lui envoient les serveurs de jeu.
 
 L'API et le format des tickets sont décrits dans [`contrat/`](contrat/README.md).
 
@@ -44,6 +44,23 @@ uv run aiematour-joueurs compte deconnecter alice              # ferme ses sessi
 Identifiant : 3 à 32 caractères (`a-z`, `0-9`, `.`, `_`, `-`). Mot de passe : 4 à 128 caractères. Le pseudo, affiché en jeu, est unique et ne commence pas par « Invité ».
 
 La base est `donnees/joueurs.db` : mots de passe hachés (Argon2) et empreintes des sessions (90 jours). La sauvegarder ; elle n'est pas versionnée.
+
+## Résultats et statistiques
+
+Seuls les duels entre deux comptes différents comptent. Pour qu'un serveur de jeu transmette les siens :
+
+1. sur le serveur de jeu : `uv run aiematour-serveur --generer-cle`, puis remplir la section `results` de `config/serveur.yaml` ;
+2. copier la clé publique affichée dans `cles_instances/` ici et l'indiquer dans la fiche du serveur (`cle_publique`) de `config/joueurs.yaml` ;
+3. redémarrer les deux serveurs.
+
+Un résultat n'est accepté que si les deux comptes ont reçu un ticket pour ce serveur de jeu. Les tickets délivrés avant cette version ne sont pas tracés : après la mise à jour, les joueurs doivent se reconnecter.
+
+```bash
+uv run aiematour-joueurs resultats lister [yoga]
+uv run aiematour-joueurs resultats annuler yoga --depuis 2026-12-01
+```
+
+L'annulation porte sur les résultats **reçus** depuis ce jour (UTC) et les statistiques sont recalculées. Pour écarter un serveur de jeu, retirer aussi sa fiche.
 
 ## Instance privée
 

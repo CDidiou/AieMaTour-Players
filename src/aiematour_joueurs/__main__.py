@@ -1,4 +1,4 @@
-"""Commandes ``aiematour-joueurs`` : servir (par défaut), clés et comptes."""
+"""Commandes ``aiematour-joueurs`` : servir (par défaut), clés, comptes et résultats."""
 
 from __future__ import annotations
 
@@ -7,9 +7,11 @@ import getpass
 import logging
 import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import uvicorn
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from aiematour_joueurs import cles
 from aiematour_joueurs.annuaire import Annuaire
@@ -17,6 +19,7 @@ from aiematour_joueurs.api import creer_application
 from aiematour_joueurs.comptes import DepotComptes, ErreurCompte
 from aiematour_joueurs.config import Config, ErreurConfig, charger
 from aiematour_joueurs.limites import LimiteParAdresse
+from aiematour_joueurs.resultats import JournalResultats
 from aiematour_joueurs.tickets import Emetteur
 
 logger = logging.getLogger("aiematour_joueurs")
@@ -49,7 +52,72 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
         ("deconnecter", "fermer les sessions"),
     ):
         actions.add_parser(nom, help=aide).add_argument("identifiant")
+    resultats = commandes.add_parser("resultats", help="journal des duels")
+    actions = resultats.add_subparsers(dest="action", required=True)
+    actions.add_parser("lister", help="lister les résultats").add_argument(
+        "instance", nargs="?"
+    )
+    annuler = actions.add_parser("annuler", help="annuler les résultats d'une instance")
+    annuler.add_argument("instance")
+    annuler.add_argument(
+        "--depuis",
+        required=True,
+        type=_jour,
+        help="AAAA-MM-JJ (UTC) : reçus depuis ce jour inclus",
+    )
     return analyseur.parse_args(argv)
+
+
+def _jour(texte: str) -> int:
+    """Minuit UTC de ce jour, en secondes Unix."""
+    try:
+        return int(datetime.strptime(texte, "%Y-%m-%d").replace(tzinfo=UTC).timestamp())
+    except ValueError:
+        raise argparse.ArgumentTypeError("date attendue : AAAA-MM-JJ") from None
+
+
+def _resultats(config: Config, arguments: argparse.Namespace) -> None:
+    journal = JournalResultats(Path(config.donnees.base))
+    if arguments.action == "annuler":
+        nombre = journal.annuler(arguments.instance, arguments.depuis)
+        print(f"{nombre} résultat(s) annulé(s). Les statistiques en tiennent compte.")
+        return
+    noms = {c.compte_id: c.identifiant for c in _depot(config).lister()}
+    for instance, partie, recu, fin, un, deux, vainqueur, annule in journal.lister(
+        arguments.instance
+    ):
+        date = datetime.fromtimestamp(recu, UTC).strftime("%Y-%m-%d %H:%M")
+        gagnant = noms.get(vainqueur, vainqueur) if vainqueur else "-"
+        print(
+            f"{date}  {instance}  {partie[:8]}  {fin:<15}  "
+            f"{noms.get(un, un)} / {noms.get(deux, deux)}  vainqueur : {gagnant}"
+            f"{'  [annulé]' if annule else ''}"
+        )
+
+
+def _depot(config: Config) -> DepotComptes:
+    return DepotComptes(Path(config.donnees.base))
+
+
+def _cles_instances(config: Config) -> dict[str, Ed25519PublicKey]:
+    """Clé publique de chaque serveur de jeu qui transmet des résultats."""
+    trouvees: dict[str, Ed25519PublicKey] = {}
+    for serveur in config.serveurs:
+        if serveur.cle_publique is None:
+            logger.warning(
+                "%s n'a pas de cle_publique : ses résultats seront refusés.",
+                serveur.instance_id,
+            )
+            continue
+        try:
+            trouvees[serveur.instance_id] = cles.charger_publique(
+                Path(serveur.cle_publique)
+            )
+        except OSError as erreur:
+            raise ErreurConfig(
+                f"Clé publique de {serveur.instance_id} illisible : {erreur}"
+            ) from erreur
+    return trouvees
 
 
 def _demander_mot_de_passe() -> str:
@@ -112,8 +180,10 @@ def _servir(config: Config) -> None:
         Annuaire(config.serveurs),
         Emetteur(privee.stem, cle),
         LimiteParAdresse(config.tickets.invites_par_10_min),
-        DepotComptes(Path(config.donnees.base)),
+        _depot(config),
         LimiteParAdresse(ESSAIS_PAR_MINUTE, 60.0),
+        JournalResultats(Path(config.donnees.base)),
+        _cles_instances(config),
     )
     uvicorn.run(
         app,
@@ -137,6 +207,8 @@ def main(argv: list[str] | None = None) -> None:
             _generer(config)
         elif arguments.commande == "compte":
             _compte(config, arguments)
+        elif arguments.commande == "resultats":
+            _resultats(config, arguments)
         else:
             _servir(config)
     except (ErreurConfig, ValueError) as erreur:

@@ -5,9 +5,11 @@
 
 import ipaddress
 import logging
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Annotated
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -22,6 +24,7 @@ from aiematour_joueurs.comptes import (
 )
 from aiematour_joueurs.config import IDENTIFIANT_INSTANCE
 from aiematour_joueurs.limites import LimiteParAdresse
+from aiematour_joueurs.resultats import JournalResultats, ResultatRefuse, verifier
 from aiematour_joueurs.tickets import Emetteur
 
 logger = logging.getLogger(__name__)
@@ -46,6 +49,12 @@ class DemandeTicket(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     instance_id: str = Field(pattern=IDENTIFIANT_INSTANCE)
+
+
+class EnvoiResultat(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    resultat: str = Field(min_length=1, max_length=4096)
 
 
 def adresse_client(request: Request) -> str:
@@ -77,20 +86,6 @@ def _date(instant: int) -> str:
     return datetime.fromtimestamp(instant, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _profil(compte: Compte) -> dict[str, object]:
-    return {
-        "compte_id": compte.compte_id,
-        "pseudo": compte.pseudo,
-        # Les résultats des duels seront enregistrés à l'étape 7.
-        "statistiques": {
-            "victoires": 0,
-            "defaites": 0,
-            "egalites": 0,
-            "interruptions": 0,
-        },
-    }
-
-
 def _session_invalide() -> Refus:
     return Refus(401, "session_invalide", "Session expirée ou fermée.")
 
@@ -101,6 +96,8 @@ def creer_application(
     limite_invites: LimiteParAdresse,
     comptes: DepotComptes,
     limite_essais: LimiteParAdresse,
+    journal: JournalResultats,
+    cles_instances: Mapping[str, Ed25519PublicKey],
 ) -> FastAPI:
     app = FastAPI(title="AieMaTour - serveur de joueurs", openapi_url=None)
 
@@ -111,6 +108,13 @@ def creer_application(
     @app.exception_handler(RequestValidationError)
     async def mal_formee(_: Request, __: RequestValidationError) -> JSONResponse:
         return _erreur(400, "requete_invalide", "Demande mal formée.")
+
+    def _profil(compte: Compte) -> dict[str, object]:
+        return {
+            "compte_id": compte.compte_id,
+            "pseudo": compte.pseudo,
+            "statistiques": journal.statistiques(compte.compte_id),
+        }
 
     def jeton_presente(request: Request) -> str | None:
         """La session de l'en-tête ``Authorization`` ; ``None`` sans en-tête."""
@@ -177,6 +181,20 @@ def creer_application(
         assert jeton is not None  # garanti par compte_exige
         comptes.fermer_session(jeton)
 
+    @app.post("/v1/resultats")
+    def resultats(envoi: EnvoiResultat, adresse: Adresse) -> dict[str, str]:
+        try:
+            resultat = verifier(envoi.resultat, cles_instances)
+            nouveau = journal.enregistrer(resultat)
+        except ResultatRefuse as refus:
+            logger.warning("Résultat refusé (%s) depuis %s", refus.code, adresse)
+            raise Refus(refus.statut, refus.code, refus.message) from None
+        if nouveau:
+            logger.info(
+                "Résultat de %s, partie %s", resultat.instance_id, resultat.partie_id
+            )
+        return {"etat": "enregistre" if nouveau else "deja_enregistre"}
+
     @app.get("/v1/moi")
     def moi(compte: Annotated[Compte, Depends(compte_exige)]) -> dict[str, object]:
         return _profil(compte)
@@ -186,7 +204,7 @@ def creer_application(
         # La liste des comptes autorisés ne sort jamais du serveur.
         return {
             "serveurs": [
-                s.model_dump(exclude={"comptes_autorises"})
+                s.model_dump(exclude={"comptes_autorises", "cle_publique"})
                 for s in annuaire.pour(compte)
             ]
         }
@@ -209,6 +227,8 @@ def creer_application(
                 raise Refus(
                     403, "instance_non_autorisee", "Ce serveur ne vous est pas ouvert."
                 )
+            # La trace d'abord : un ticket délivré est toujours connu du journal.
+            journal.tracer_ticket(compte.compte_id, instance.instance_id)
             ticket, expire_a = emetteur.compte(
                 instance.instance_id, compte.compte_id, compte.pseudo
             )

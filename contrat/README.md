@@ -6,6 +6,7 @@ Ce dossier est le seul lien entre ce serveur, le serveur de jeu et le client. Il
 | --- | --- |
 | `api.yaml` | API HTTPS du serveur de joueurs (OpenAPI 3.1) |
 | `ticket.schema.json` | contenu d'un ticket |
+| `resultat.schema.json` | contenu d'un résultat de duel |
 | `exemples/` | clé publique d'exemple et tickets signés, valides et refusés |
 
 ## Ticket
@@ -31,4 +32,17 @@ Dans `exemples/tickets.json`, chaque cas donne l'heure à simuler (`horloge`, se
 
 ## Résultats de duel
 
-Leur envoi sera ajouté à `api.yaml` à l'étape 7.
+Le serveur de jeu les envoie par `POST /v1/resultats` (voir `api.yaml`) : un JWT compact signé en Ed25519, en-tête `{"alg": "EdDSA", "typ": "JWT", "kid": "<instance_id>"}`, contenu décrit par `resultat.schema.json`.
+
+Le serveur de joueurs vérifie, dans cet ordre :
+
+| Règle | Réponse |
+| --- | --- |
+| Instance connue, avec une clé publique, et signature exacte | 401 `signature_invalide` |
+| Contenu conforme au schéma, `iss` égal au `kid`, vainqueur et compte coupé parmi les joueurs | 400 `requete_invalide` |
+| Couple `(instance_id, partie_id)` déjà connu | 200 `deja_enregistre` |
+| Chacun des deux comptes a reçu un ticket pour cette instance avant la fin de la partie (30 s de tolérance) | 422 `resultat_refuse` |
+
+Seuls les duels entre deux comptes différents sont envoyés.
+
+`exemples/resultats.json` donne des résultats signés avec la réponse attendue ; la clé publique est `exemples/cle_instance.pem` (instance `maison`) et la clé privée n'a pas été conservée.

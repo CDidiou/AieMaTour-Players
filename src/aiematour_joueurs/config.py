@@ -51,6 +51,9 @@ class Instance(_Strict):
     code_invite_requis: bool = True
     # Instance privée : les seuls identifiants admis. Absent : tous les comptes.
     comptes_autorises: list[str] | None = None
+    # Clé publique (PEM) qui vérifie les résultats de cette instance. Absente :
+    # ses résultats sont refusés.
+    cle_publique: str | None = Field(default=None, min_length=1)
 
     @field_validator("comptes_autorises")
     @classmethod

@@ -11,5 +11,6 @@ build/
 # Clés de cette installation : la clé privée ne doit jamais être versionnée
 secrets/
 cles_publiques/
+cles_instances/
 # Comptes et sessions
 donnees/
