@@ -1,4 +1,4 @@
-# Contrat du serveur de joueurs (1.0)
+# Contrat du serveur de joueurs (1.1)
 
 Ce dossier est le seul lien entre ce serveur, le serveur de jeu et le client. Il est **écrit à la main** et la référence est ici ; le dépôt `aiematour` en garde une copie (`contracts/joueurs/`) pour ses tests.
 
@@ -12,6 +12,10 @@ Ce dossier est le seul lien entre ce serveur, le serveur de jeu et le client. Il
 ## Ticket
 
 Un JWT compact signé en Ed25519 : en-tête `{"alg": "EdDSA", "typ": "JWT", "kid": "..."}`. Le client le transmet sans le lire. Durée : 120 s.
+
+## Versions
+
+Le client annonce sa version par l'en-tête `X-AieMaTour-Version` ; trop ancien ou sans en-tête, il reçoit 426 `client_trop_ancien` avec un message à afficher. La réponse d'un ticket donne `version_min_serveur` : le client compare la version annoncée par `welcome` et n'utilise pas un serveur de jeu plus ancien. Seuls les trois nombres sont comparés.
 
 ## Vérification par le serveur de jeu
 

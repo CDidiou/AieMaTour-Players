@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "aiematour-joueurs"
-version = "0.1.0"
+version = "0.2.0"
 description = "Serveur de joueurs d'AieMaTour : annuaire des serveurs de jeu et tickets."
 readme = "README.md"
 requires-python = ">=3.11, <3.16"

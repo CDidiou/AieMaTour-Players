@@ -22,10 +22,11 @@ from aiematour_joueurs.comptes import (
     Compte,
     DepotComptes,
 )
-from aiematour_joueurs.config import IDENTIFIANT_INSTANCE
+from aiematour_joueurs.config import IDENTIFIANT_INSTANCE, Versions
 from aiematour_joueurs.limites import LimiteParAdresse
 from aiematour_joueurs.resultats import JournalResultats, ResultatRefuse, verifier
 from aiematour_joueurs.tickets import Emetteur
+from aiematour_joueurs.versions import EN_TETE_CLIENT, suffisante
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +99,7 @@ def creer_application(
     limite_essais: LimiteParAdresse,
     journal: JournalResultats,
     cles_instances: Mapping[str, Ed25519PublicKey],
+    versions: Versions,
 ) -> FastAPI:
     app = FastAPI(title="AieMaTour - serveur de joueurs", openapi_url=None)
 
@@ -126,6 +128,19 @@ def creer_application(
             raise _session_invalide()
         return jeton.strip()
 
+    def client_a_jour(request: Request) -> None:
+        # Avant tout le reste : un client trop ancien ne consomme aucun essai. Son
+        # écran affiche le message, y compris celui des versions qui n'envoient rien.
+        if not suffisante(request.headers.get(EN_TETE_CLIENT), versions.client_min):
+            raise Refus(
+                426,
+                "client_trop_ancien",
+                "Mettez le jeu à jour : version "
+                f"{versions.client_min} ou plus récente.",
+            )
+
+    A_JOUR = [Depends(client_a_jour)]
+
     def compte_facultatif(
         jeton: Annotated[str | None, Depends(jeton_presente)],
     ) -> Compte | None:
@@ -152,7 +167,7 @@ def creer_application(
         return {"etat": "ok"}
 
     # Fonctions non « async » : la base et le hachage travaillent hors de la boucle.
-    @app.post("/v1/sessions")
+    @app.post("/v1/sessions", dependencies=A_JOUR)
     def ouvrir_session(demande: DemandeSession, adresse: Adresse) -> dict[str, object]:
         # L'essai est compté avant la vérification (pas de rafale parallèle), puis
         # rendu s'il réussit : seuls les échecs restent.
@@ -195,11 +210,11 @@ def creer_application(
             )
         return {"etat": "enregistre" if nouveau else "deja_enregistre"}
 
-    @app.get("/v1/moi")
+    @app.get("/v1/moi", dependencies=A_JOUR)
     def moi(compte: Annotated[Compte, Depends(compte_exige)]) -> dict[str, object]:
         return _profil(compte)
 
-    @app.get("/v1/serveurs")
+    @app.get("/v1/serveurs", dependencies=A_JOUR)
     def serveurs(compte: Facultatif) -> dict[str, list[dict]]:
         # La liste des comptes autorisés ne sort jamais du serveur.
         return {
@@ -209,7 +224,7 @@ def creer_application(
             ]
         }
 
-    @app.post("/v1/tickets")
+    @app.post("/v1/tickets", dependencies=A_JOUR)
     def tickets(
         demande: DemandeTicket, compte: Facultatif, adresse: Adresse
     ) -> dict[str, object]:
@@ -242,6 +257,8 @@ def creer_application(
             "ticket": ticket,
             "expire_le": _date(expire_a),
             "adresses": instance.adresses,
+            # Le client refuse un serveur de jeu plus ancien.
+            "version_min_serveur": versions.serveur_jeu_min,
         }
 
     return app

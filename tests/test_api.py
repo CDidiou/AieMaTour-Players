@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from aiematour_joueurs.annuaire import Annuaire
 from aiematour_joueurs.api import creer_application
 from aiematour_joueurs.comptes import DUREE_SESSION_S, MOT_DE_PASSE_MIN, DepotComptes
-from aiematour_joueurs.config import Instance
+from aiematour_joueurs.config import Instance, Versions
 from aiematour_joueurs.limites import LimiteParAdresse
 from aiematour_joueurs.resultats import JournalResultats
 from aiematour_joueurs.tickets import Emetteur
@@ -55,6 +55,7 @@ def _client(
     instances=None,
     journal=None,
     cles=None,
+    version="godot-1.6.0",
 ):
     options = {} if horloge is None else {"horloge": horloge}
     app = creer_application(
@@ -65,8 +66,10 @@ def _client(
         LimiteParAdresse(5, 60.0, **options),
         journal or JournalResultats(Path(tempfile.mkdtemp()) / "journal.db"),
         cles or {},
+        Versions(),
     )
-    return TestClient(app, client=(adresse, 50000))
+    en_tetes = {} if version is None else {"X-AieMaTour-Version": version}
+    return TestClient(app, client=(adresse, 50000), headers=en_tetes)
 
 
 def _conforme(corps, chemin, methode, statut):

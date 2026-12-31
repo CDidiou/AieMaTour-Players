@@ -13,6 +13,12 @@ tickets:
 donnees:
   base: donnees/joueurs.db   # comptes et sessions : à sauvegarder, jamais à partager
 
+# Versions minimales. En dessous, le client est invité à se mettre à jour et le
+# serveur de jeu n'est pas utilisé.
+versions:
+  client_min: "1.6.0"
+  serveur_jeu_min: "7.1.0"
+
 # Serveurs de jeu proposés aux joueurs.
 serveurs:
   - instance_id: yoga    # identity.instance_id du serveur de jeu
@@ -25,7 +31,7 @@ serveurs:
     code_invite_requis: true   # affiché par le client ; le serveur de jeu décide
     # Résultats des duels : clé publique créée par « aiematour-serveur --generer-cle »
     # sur le serveur de jeu, puis copiée ici. Sans elle, ses résultats sont refusés.
-    # cle_publique: cles_instances/yoga.pem
+    cle_publique: cles_instances/yoga.pem
   - instance_id: club
     nom: AieMaTour du club
     adresses: [wss://aiematour.duckdns.org:16880]

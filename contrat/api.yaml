@@ -1,13 +1,15 @@
 openapi: 3.1.0
 info:
   title: AieMaTour - serveur de joueurs
-  version: "1.0"
+  version: "1.1"
   description: >
     API du serveur de joueurs. JSON en UTF-8. HTTPS en production ; http:// est
     toléré en développement sur le réseau local. Une session de compte se
     transmet dans l'en-tête « Authorization: Bearer <session> » ; sans cet
     en-tête, la demande est celle d'un invité. Un en-tête présent mais invalide
-    est refusé (401) : il ne fait pas retomber en invité.
+    est refusé (401) : il ne fait pas retomber en invité. Le client annonce sa
+    version dans l'en-tête « X-AieMaTour-Version » (« godot-1.6.0 ») ; absente ou
+    trop ancienne, les demandes du client sont refusées (426, client_trop_ancien).
 paths:
   /v1/sante:
     get:
@@ -17,6 +19,7 @@ paths:
         "200": {description: En service}
   /v1/sessions:
     post:
+      parameters: [{$ref: "#/components/parameters/Version"}]
       summary: Ouvrir une session de compte
       description: 5 échecs par minute et par adresse, au plus.
       security: []
@@ -33,6 +36,7 @@ paths:
                 mot_de_passe: {type: string, minLength: 4, maxLength: 128}
             example: {identifiant: alice, mot_de_passe: exemple-de-mot-de-passe}
       responses:
+        "426": {$ref: "#/components/responses/Erreur"}
         "200":
           description: Session ouverte (90 jours)
           content:
@@ -56,9 +60,11 @@ paths:
         "401": {$ref: "#/components/responses/Erreur"}
   /v1/moi:
     get:
+      parameters: [{$ref: "#/components/parameters/Version"}]
       summary: Profil et statistiques du compte
       security: [{session: []}]
       responses:
+        "426": {$ref: "#/components/responses/Erreur"}
         "200":
           description: Profil
           content:
@@ -67,10 +73,12 @@ paths:
         "401": {$ref: "#/components/responses/Erreur"}
   /v1/serveurs:
     get:
+      parameters: [{$ref: "#/components/parameters/Version"}]
       summary: Annuaire des instances auxquelles le joueur a accès
       description: Un invité ne voit que les instances qui acceptent les invités.
       security: [{}, {session: []}]
       responses:
+        "426": {$ref: "#/components/responses/Erreur"}
         "200":
           description: Liste, éventuellement vide
           content:
@@ -92,6 +100,7 @@ paths:
         "401": {$ref: "#/components/responses/Erreur"}
   /v1/tickets:
     post:
+      parameters: [{$ref: "#/components/parameters/Version"}]
       summary: Obtenir un ticket pour une instance
       description: >
         Sans session, le ticket est un ticket invité (20 par tranche de 10 minutes
@@ -109,17 +118,22 @@ paths:
                 instance_id: {type: string, pattern: "^[a-z0-9-]{3,32}$"}
             example: {instance_id: maison}
       responses:
+        "426": {$ref: "#/components/responses/Erreur"}
         "200":
           description: Ticket
           content:
             application/json:
               schema:
                 type: object
-                required: [ticket, expire_le, adresses]
+                required: [ticket, expire_le, adresses, version_min_serveur]
                 properties:
                   ticket: {type: string, description: Opaque pour le client}
                   expire_le: {type: string, format: date-time}
                   adresses: {$ref: "#/components/schemas/Adresses"}
+                  version_min_serveur:
+                    type: string
+                    description: Le client n'utilise pas un serveur de jeu plus ancien.
+                    pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+$"
         "400": {$ref: "#/components/responses/Erreur"}
         "401": {$ref: "#/components/responses/Erreur"}
         "403": {$ref: "#/components/responses/Erreur"}
@@ -161,6 +175,13 @@ paths:
         "401": {$ref: "#/components/responses/Erreur"}
         "422": {$ref: "#/components/responses/Erreur"}
 components:
+  parameters:
+    Version:
+      name: X-AieMaTour-Version
+      in: header
+      required: true
+      description: Version du client, « godot- » facultatif ; un suffixe est ignoré.
+      schema: {type: string}
   securitySchemes:
     session: {type: http, scheme: bearer}
   schemas:
@@ -213,6 +234,7 @@ components:
             - trop_de_demandes
             - signature_invalide
             - resultat_refuse
+            - client_trop_ancien
         message: {type: string}
   responses:
     Erreur:

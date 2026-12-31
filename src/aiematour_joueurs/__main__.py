@@ -184,6 +184,7 @@ def _servir(config: Config) -> None:
         LimiteParAdresse(ESSAIS_PAR_MINUTE, 60.0),
         JournalResultats(Path(config.donnees.base)),
         _cles_instances(config),
+        config.versions,
     )
     uvicorn.run(
         app,

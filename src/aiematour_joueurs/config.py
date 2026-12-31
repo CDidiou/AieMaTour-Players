@@ -15,6 +15,8 @@ from pydantic import (
     model_validator,
 )
 
+from aiematour_joueurs.versions import FORMAT_MINIMUM
+
 IDENTIFIANT_INSTANCE = r"^[a-z0-9-]{3,32}$"
 
 
@@ -40,6 +42,16 @@ class Tickets(_Strict):
 class Donnees(_Strict):
     # Comptes et sessions ; relatif au dossier de lancement.
     base: str = Field(default="donnees/joueurs.db", min_length=1)
+
+
+class Versions(_Strict):
+    """En dessous, le client est refusé et le serveur de jeu n'est pas utilisé.
+
+    Les valeurs par défaut sont celles de ``development/versions.md`` (dépôt aiematour).
+    """
+
+    client_min: str = Field(default="1.6.0", pattern=FORMAT_MINIMUM)
+    serveur_jeu_min: str = Field(default="7.1.0", pattern=FORMAT_MINIMUM)
 
 
 class Instance(_Strict):
@@ -75,6 +87,7 @@ class Config(_Strict):
     reseau: Reseau = Reseau()
     tickets: Tickets = Tickets()
     donnees: Donnees = Donnees()
+    versions: Versions = Versions()
     serveurs: list[Instance] = []
 
     @model_validator(mode="after")

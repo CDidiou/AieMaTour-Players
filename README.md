@@ -62,6 +62,10 @@ uv run aiematour-joueurs resultats annuler yoga --depuis 2026-12-01
 
 L'annulation porte sur les résultats **reçus** depuis ce jour (UTC) et les statistiques sont recalculées. Pour écarter un serveur de jeu, retirer aussi sa fiche.
 
+## Versions minimales
+
+La section `versions` de `config/joueurs.yaml` donne la version minimale du client (`client_min`) et du serveur de jeu (`serveur_jeu_min`). Un client trop ancien reçoit un message de mise à jour ; un serveur de jeu trop ancien est refusé par le client. Avant de relever `client_min`, installer le nouvel export sur les appareils.
+
 ## Instance privée
 
 Dans `config/joueurs.yaml`, réserver un serveur de jeu à certains comptes :
