@@ -56,6 +56,7 @@ def _client(
     journal=None,
     cles=None,
     version="godot-1.6.0",
+    inscription=True,
 ):
     options = {} if horloge is None else {"horloge": horloge}
     app = creer_application(
@@ -67,6 +68,8 @@ def _client(
         journal or JournalResultats(Path(tempfile.mkdtemp()) / "journal.db"),
         cles or {},
         Versions(),
+        LimiteParAdresse(5, 60.0, **options),
+        inscription,
     )
     en_tetes = {} if version is None else {"X-AieMaTour-Version": version}
     return TestClient(app, client=(adresse, 50000), headers=en_tetes)

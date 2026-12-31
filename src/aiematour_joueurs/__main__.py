@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from aiematour_joueurs import cles
 from aiematour_joueurs.annuaire import Annuaire
 from aiematour_joueurs.api import creer_application
-from aiematour_joueurs.comptes import DepotComptes, ErreurCompte
+from aiematour_joueurs.comptes import DepotComptes, ErreurCompte, generer_code
 from aiematour_joueurs.config import Config, ErreurConfig, charger
 from aiematour_joueurs.limites import LimiteParAdresse
 from aiematour_joueurs.resultats import JournalResultats
@@ -52,6 +52,11 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
         ("deconnecter", "fermer les sessions"),
     ):
         actions.add_parser(nom, help=aide).add_argument("identifiant")
+    inscription = commandes.add_parser("inscription", help="inscription des joueurs")
+    actions = inscription.add_subparsers(dest="action", required=True)
+    actions.add_parser("code", help="changer le code d'invitation").add_argument(
+        "code", nargs="?", help="absent : un code est tiré au hasard"
+    )
     resultats = commandes.add_parser("resultats", help="journal des duels")
     actions = resultats.add_subparsers(dest="action", required=True)
     actions.add_parser("lister", help="lister les résultats").add_argument(
@@ -143,7 +148,8 @@ def _compte(config: Config, arguments: argparse.Namespace) -> None:
         case "lister":
             for compte in depot.lister():
                 etat = "" if compte.actif else "  [désactivé]"
-                print(f"{compte.identifiant:<32} {compte.pseudo}{etat}")
+                email = f"  <{compte.email}>" if compte.email else ""
+                print(f"{compte.identifiant:<32} {compte.pseudo}{email}{etat}")
         case "mot-de-passe":
             depot.changer_mot_de_passe(arguments.identifiant, _demander_mot_de_passe())
             print("Mot de passe changé, sessions fermées.")
@@ -153,6 +159,14 @@ def _compte(config: Config, arguments: argparse.Namespace) -> None:
         case "deconnecter":
             depot.deconnecter(arguments.identifiant)
             print("Sessions fermées.")
+
+
+def _inscription(config: Config, arguments: argparse.Namespace) -> None:
+    code = arguments.code or generer_code()
+    _depot(config).definir_code(code)
+    print(f"Code d'invitation : {code}")
+    if not config.inscription.autorisee:
+        print("L'inscription reste fermée : « inscription.autorisee: true ».")
 
 
 def _generer(config: Config) -> None:
@@ -176,15 +190,23 @@ def _servir(config: Config) -> None:
         ) from None
     if not config.serveurs:
         logger.warning("Aucun serveur de jeu dans la configuration.")
+    comptes = _depot(config)
+    if config.inscription.autorisee and not comptes.code_defini():
+        logger.warning(
+            "Inscription autorisée sans code d'invitation : elle sera refusée. "
+            "Lancez « aiematour-joueurs inscription code »."
+        )
     app = creer_application(
         Annuaire(config.serveurs),
         Emetteur(privee.stem, cle),
         LimiteParAdresse(config.tickets.invites_par_10_min),
-        _depot(config),
+        comptes,
         LimiteParAdresse(ESSAIS_PAR_MINUTE, 60.0),
         JournalResultats(Path(config.donnees.base)),
         _cles_instances(config),
         config.versions,
+        LimiteParAdresse(ESSAIS_PAR_MINUTE, 60.0),
+        config.inscription.autorisee,
     )
     uvicorn.run(
         app,
@@ -210,6 +232,8 @@ def main(argv: list[str] | None = None) -> None:
             _compte(config, arguments)
         elif arguments.commande == "resultats":
             _resultats(config, arguments)
+        elif arguments.commande == "inscription":
+            _inscription(config, arguments)
         else:
             _servir(config)
     except (ErreurConfig, ValueError) as erreur:

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AieMaTour - serveur de joueurs
-  version: "1.1"
+  version: "1.2"
   description: >
     API du serveur de joueurs. JSON en UTF-8. HTTPS en production ; http:// est
     toléré en développement sur le réseau local. Une session de compte se
@@ -33,7 +33,7 @@ paths:
               required: [identifiant, mot_de_passe]
               properties:
                 identifiant: {type: string, minLength: 1, maxLength: 64}
-                mot_de_passe: {type: string, minLength: 4, maxLength: 128}
+                mot_de_passe: {type: string, minLength: 8, maxLength: 128}
             example: {identifiant: alice, mot_de_passe: exemple-de-mot-de-passe}
       responses:
         "426": {$ref: "#/components/responses/Erreur"}
@@ -51,6 +51,91 @@ paths:
         "400": {$ref: "#/components/responses/Erreur"}
         "401": {$ref: "#/components/responses/Erreur"}
         "429": {$ref: "#/components/responses/Erreur"}
+  /v1/comptes:
+    post:
+      summary: Créer son compte (inscription)
+      description: >
+        Refusé si l'inscription est fermée ou sans le bon code d'invitation.
+        5 essais par minute et par adresse, réussis compris. Une session est
+        ouverte pour le nouveau compte.
+      security: []
+      parameters: [{$ref: "#/components/parameters/Version"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [identifiant, pseudo, mot_de_passe, code]
+              properties:
+                identifiant: {type: string, minLength: 1, maxLength: 64}
+                pseudo: {type: string, minLength: 1, maxLength: 64}
+                mot_de_passe: {type: string, minLength: 8, maxLength: 128}
+                code: {type: string, minLength: 1, maxLength: 64}
+                email: {type: [string, "null"], maxLength: 254}
+      responses:
+        "200":
+          description: Compte créé
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session, expire_le, profil]
+                properties:
+                  session: {type: string, description: Chaîne opaque}
+                  expire_le: {type: string, format: date-time}
+                  profil: {$ref: "#/components/schemas/Profil"}
+        "400": {$ref: "#/components/responses/Erreur"}
+        "403": {$ref: "#/components/responses/Erreur"}
+        "409": {$ref: "#/components/responses/Erreur"}
+        "426": {$ref: "#/components/responses/Erreur"}
+        "429": {$ref: "#/components/responses/Erreur"}
+  /v1/moi/mot-de-passe:
+    put:
+      summary: Changer son mot de passe
+      description: Les autres sessions du compte sont fermées.
+      security: [{session: []}]
+      parameters: [{$ref: "#/components/parameters/Version"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ancien, nouveau]
+              properties:
+                ancien: {type: string, minLength: 1, maxLength: 128}
+                nouveau: {type: string, minLength: 8, maxLength: 128}
+      responses:
+        "204": {description: Mot de passe changé}
+        "400": {$ref: "#/components/responses/Erreur"}
+        "401": {$ref: "#/components/responses/Erreur"}
+        "403": {$ref: "#/components/responses/Erreur"}
+        "426": {$ref: "#/components/responses/Erreur"}
+        "429": {$ref: "#/components/responses/Erreur"}
+  /v1/moi/email:
+    put:
+      summary: Enregistrer ou retirer son adresse e-mail
+      security: [{session: []}]
+      parameters: [{$ref: "#/components/parameters/Version"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email: {type: [string, "null"], maxLength: 254}
+      responses:
+        "204": {description: Enregistrée, ou retirée}
+        "400": {$ref: "#/components/responses/Erreur"}
+        "401": {$ref: "#/components/responses/Erreur"}
+        "409": {$ref: "#/components/responses/Erreur"}
+        "426": {$ref: "#/components/responses/Erreur"}
   /v1/sessions/courante:
     delete:
       summary: Se déconnecter (révoque la session présentée)
@@ -187,8 +272,11 @@ components:
   schemas:
     Profil:
       type: object
-      required: [compte_id, pseudo, statistiques]
+      required: [compte_id, pseudo, email, statistiques]
       properties:
+        email:
+          type: [string, "null"]
+          description: Visible de son seul propriétaire.
         compte_id: {type: string, pattern: "^[0-9a-f]{32}$"}
         pseudo:
           type: string
@@ -235,6 +323,10 @@ components:
             - signature_invalide
             - resultat_refuse
             - client_trop_ancien
+            - inscription_fermee
+            - code_invalide
+            - compte_refuse
+            - mot_de_passe_incorrect
         message: {type: string}
   responses:
     Erreur:

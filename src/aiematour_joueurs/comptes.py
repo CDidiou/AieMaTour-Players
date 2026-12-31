@@ -21,8 +21,15 @@ from argon2 import PasswordHasher
 from argon2.exceptions import Argon2Error, InvalidHashError
 
 DUREE_SESSION_S = 90 * 24 * 3600
-MOT_DE_PASSE_MIN, MOT_DE_PASSE_MAX = 4, 128
+MOT_DE_PASSE_MIN, MOT_DE_PASSE_MAX = 8, 128
+CODE_INVITATION_MIN, CODE_INVITATION_MAX = 6, 64
+EMAIL_MAX = 254
 IDENTIFIANT = re.compile(r"[a-z0-9._-]{3,32}")
+# Contrôle de forme seulement : aucun message n'est envoyé par ce serveur.
+EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+# Ni 0/O ni 1/I/L : le code se dicte et se recopie sur un téléphone.
+_ALPHABET_CODE = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+_CODE = "code_invitation"
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS comptes (
@@ -31,7 +38,12 @@ CREATE TABLE IF NOT EXISTS comptes (
     pseudo TEXT NOT NULL,
     pseudo_cle TEXT NOT NULL UNIQUE,
     mot_de_passe TEXT NOT NULL,
-    actif INTEGER NOT NULL DEFAULT 1
+    actif INTEGER NOT NULL DEFAULT 1,
+    email TEXT
+);
+CREATE TABLE IF NOT EXISTS reglages (
+    cle TEXT PRIMARY KEY,
+    valeur TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sessions (
     empreinte TEXT PRIMARY KEY,
@@ -51,6 +63,7 @@ class Compte:
     identifiant: str
     pseudo: str
     actif: bool
+    email: str | None = None
 
 
 def normaliser(identifiant: str) -> str:
@@ -60,6 +73,25 @@ def normaliser(identifiant: str) -> str:
 
 def _empreinte(session: str) -> str:
     return hashlib.sha256(session.encode()).hexdigest()
+
+
+def _adresse(email: str | None) -> str | None:
+    """Adresse nettoyée ; ``None`` pour aucune."""
+    email = (email or "").strip()
+    if not email:
+        return None
+    if len(email) > EMAIL_MAX or not email.isprintable() or not EMAIL.fullmatch(email):
+        raise ErreurCompte("Adresse e-mail incorrecte.")
+    return email
+
+
+def _code_normalise(code: str) -> str:
+    """Les majuscules et les espaces autour ne comptent pas."""
+    return code.strip().casefold()
+
+
+def generer_code() -> str:
+    return "".join(secrets.choice(_ALPHABET_CODE) for _ in range(8))
 
 
 def _verifier_mot_de_passe(mot_de_passe: str) -> None:
@@ -86,6 +118,10 @@ class DepotComptes:
         chemin.parent.mkdir(parents=True, exist_ok=True)
         with self._base() as base:
             base.executescript(_SCHEMA)
+            # Base créée avant l'adresse e-mail.
+            colonnes = [c[1] for c in base.execute("PRAGMA table_info(comptes)")]
+            if "email" not in colonnes:
+                base.execute("ALTER TABLE comptes ADD COLUMN email TEXT")
 
     @contextmanager
     def _base(self) -> Iterator[sqlite3.Connection]:
@@ -101,7 +137,13 @@ class DepotComptes:
 
     # --- Administration ----------------------------------------------------
 
-    def ajouter(self, identifiant: str, pseudo: str, mot_de_passe: str) -> Compte:
+    def ajouter(
+        self,
+        identifiant: str,
+        pseudo: str,
+        mot_de_passe: str,
+        email: str | None = None,
+    ) -> Compte:
         identifiant, pseudo = normaliser(identifiant), pseudo.strip()
         if not IDENTIFIANT.fullmatch(identifiant):
             raise ErreurCompte(
@@ -112,17 +154,21 @@ class DepotComptes:
         if pseudo.casefold().startswith(("invité", "invite")):
             raise ErreurCompte("Un pseudo ne peut pas commencer par « Invité ».")
         _verifier_mot_de_passe(mot_de_passe)
-        compte = Compte(secrets.token_hex(16), identifiant, pseudo, actif=True)
+        compte = Compte(
+            secrets.token_hex(16), identifiant, pseudo, True, _adresse(email)
+        )
         try:
             with self._base() as base:
                 base.execute(
-                    "INSERT INTO comptes VALUES (?, ?, ?, ?, ?, 1)",
+                    "INSERT INTO comptes (compte_id, identifiant, pseudo, pseudo_cle, "
+                    "mot_de_passe, actif, email) VALUES (?, ?, ?, ?, ?, 1, ?)",
                     (
                         compte.compte_id,
                         identifiant,
                         pseudo,
                         pseudo.casefold(),
                         self._hacheur.hash(mot_de_passe),
+                        compte.email,
                     ),
                 )
         except sqlite3.IntegrityError:
@@ -132,10 +178,10 @@ class DepotComptes:
     def lister(self) -> list[Compte]:
         with self._base() as base:
             lignes = base.execute(
-                "SELECT compte_id, identifiant, pseudo, actif FROM comptes "
+                "SELECT compte_id, identifiant, pseudo, actif, email FROM comptes "
                 "ORDER BY identifiant"
             ).fetchall()
-        return [Compte(i, n, p, bool(a)) for i, n, p, a in lignes]
+        return [Compte(i, n, p, bool(a), e) for i, n, p, a, e in lignes]
 
     def changer_mot_de_passe(self, identifiant: str, mot_de_passe: str) -> None:
         """Ferme aussi les sessions : l'ancien mot de passe a pu fuir."""
@@ -148,6 +194,85 @@ class DepotComptes:
     def deconnecter(self, identifiant: str) -> None:
         with self._base() as base:
             self._fermer_sessions(base, self._compte_id(base, identifiant))
+
+    def definir_code(self, code: str) -> None:
+        """Code d'invitation demandé à l'inscription ; l'ancien ne vaut plus."""
+        code = _code_normalise(code)
+        if not CODE_INVITATION_MIN <= len(code) <= CODE_INVITATION_MAX:
+            raise ErreurCompte(
+                f"Le code doit avoir de {CODE_INVITATION_MIN} "
+                f"à {CODE_INVITATION_MAX} caractères."
+            )
+        with self._base() as base:
+            base.execute(
+                "INSERT INTO reglages VALUES (?, ?) "
+                "ON CONFLICT (cle) DO UPDATE SET valeur = excluded.valeur",
+                (_CODE, self._hacheur.hash(code)),
+            )
+
+    def code_defini(self) -> bool:
+        with self._base() as base:
+            return (
+                base.execute(
+                    "SELECT 1 FROM reglages WHERE cle = ?", (_CODE,)
+                ).fetchone()
+                is not None
+            )
+
+    # --- Par le joueur -----------------------------------------------------
+
+    def code_valide(self, code: str) -> bool:
+        """Sans code défini par l'administrateur, aucun n'est accepté."""
+        with self._base() as base:
+            ligne = base.execute(
+                "SELECT valeur FROM reglages WHERE cle = ?", (_CODE,)
+            ).fetchone()
+        if ligne is None:
+            return False
+        try:
+            return self._hacheur.verify(ligne[0], _code_normalise(code))
+        except (Argon2Error, InvalidHashError):
+            return False
+
+    def changer_son_mot_de_passe(
+        self, compte_id: str, ancien: str, nouveau: str, session: str
+    ) -> bool:
+        """``False`` si l'ancien est faux. Ferme les autres sessions."""
+        _verifier_mot_de_passe(nouveau)
+        with self._base() as base:
+            ligne = base.execute(
+                "SELECT mot_de_passe FROM comptes WHERE compte_id = ?", (compte_id,)
+            ).fetchone()
+        try:
+            self._hacheur.verify(ligne[0] if ligne else self._leurre, ancien)
+        except (Argon2Error, InvalidHashError):
+            return False
+        if ligne is None:
+            return False
+        empreinte = self._hacheur.hash(nouveau)
+        with self._base() as base:
+            # Rien si le mot de passe a été changé entre-temps.
+            modifie = base.execute(
+                "UPDATE comptes SET mot_de_passe = ? "
+                "WHERE compte_id = ? AND mot_de_passe = ?",
+                (empreinte, compte_id, ligne[0]),
+            )
+            if modifie.rowcount != 1:
+                return False
+            base.execute(
+                "DELETE FROM sessions WHERE compte_id = ? AND empreinte != ?",
+                (compte_id, _empreinte(session)),
+            )
+        return True
+
+    def definir_email(self, compte_id: str, email: str | None) -> None:
+        """``None`` ou vide : l'adresse est retirée."""
+        adresse = _adresse(email)
+        with self._base() as base:
+            base.execute(
+                "UPDATE comptes SET email = ? WHERE compte_id = ?",
+                (adresse, compte_id),
+            )
 
     def _modifier(self, identifiant: str, colonne: str, valeur: object) -> None:
         with self._base() as base:
@@ -179,7 +304,7 @@ class DepotComptes:
         """(session, expiration Unix, compte), ou ``None`` si refusé."""
         with self._base() as base:
             ligne = base.execute(
-                "SELECT compte_id, identifiant, pseudo, actif, mot_de_passe "
+                "SELECT compte_id, identifiant, pseudo, actif, mot_de_passe, email "
                 "FROM comptes WHERE identifiant = ?",
                 (normaliser(identifiant),),
             ).fetchone()
@@ -189,7 +314,7 @@ class DepotComptes:
             return None
         if ligne is None or not ligne[3]:
             return None
-        compte = Compte(ligne[0], ligne[1], ligne[2], actif=True)
+        compte = Compte(ligne[0], ligne[1], ligne[2], True, ligne[5])
         session = secrets.token_urlsafe(32)
         expire_a = int(self._horloge()) + DUREE_SESSION_S
         with self._base() as base:
@@ -209,14 +334,15 @@ class DepotComptes:
     def compte_de_session(self, session: str) -> Compte | None:
         with self._base() as base:
             ligne = base.execute(
-                "SELECT c.compte_id, c.identifiant, c.pseudo FROM sessions s "
+                "SELECT c.compte_id, c.identifiant, c.pseudo, c.email "
+                "FROM sessions s "
                 "JOIN comptes c USING (compte_id) "
                 "WHERE s.empreinte = ? AND s.expire_a > ? AND c.actif = 1",
                 (_empreinte(session), int(self._horloge())),
             ).fetchone()
         if ligne is None:
             return None
-        return Compte(ligne[0], ligne[1], ligne[2], actif=True)
+        return Compte(ligne[0], ligne[1], ligne[2], True, ligne[3])
 
     def fermer_session(self, session: str) -> None:
         with self._base() as base:

@@ -12,5 +12,6 @@ build/
 secrets/
 cles_publiques/
 cles_instances/
+.env
 # Comptes et sessions
 donnees/

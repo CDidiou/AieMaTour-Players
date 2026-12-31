@@ -13,6 +13,11 @@ tickets:
 donnees:
   base: donnees/joueurs.db   # comptes et sessions : à sauvegarder, jamais à partager
 
+# Inscription par les joueurs, depuis le client. Demande aussi un code d'invitation :
+# « aiematour-joueurs inscription code ».
+inscription:
+  autorisee: true
+
 # Versions minimales. En dessous, le client est invité à se mettre à jour et le
 # serveur de jeu n'est pas utilisé.
 versions:

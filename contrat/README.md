@@ -1,4 +1,4 @@
-# Contrat du serveur de joueurs (1.1)
+# Contrat du serveur de joueurs (1.2)
 
 Ce dossier est le seul lien entre ce serveur, le serveur de jeu et le client. Il est **écrit à la main** et la référence est ici ; le dépôt `aiematour` en garde une copie (`contracts/joueurs/`) pour ses tests.
 

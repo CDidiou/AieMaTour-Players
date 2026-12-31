@@ -44,6 +44,11 @@ class Donnees(_Strict):
     base: str = Field(default="donnees/joueurs.db", min_length=1)
 
 
+class Inscription(_Strict):
+    # Les joueurs créent leur compte depuis le client, avec le code d'invitation.
+    autorisee: bool = False
+
+
 class Versions(_Strict):
     """En dessous, le client est refusé et le serveur de jeu n'est pas utilisé.
 
@@ -88,6 +93,7 @@ class Config(_Strict):
     tickets: Tickets = Tickets()
     donnees: Donnees = Donnees()
     versions: Versions = Versions()
+    inscription: Inscription = Inscription()
     serveurs: list[Instance] = []
 
     @model_validator(mode="after")

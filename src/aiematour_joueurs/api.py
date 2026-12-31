@@ -17,10 +17,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from aiematour_joueurs.annuaire import Annuaire, autorise
 from aiematour_joueurs.comptes import (
+    CODE_INVITATION_MAX,
+    EMAIL_MAX,
     MOT_DE_PASSE_MAX,
     MOT_DE_PASSE_MIN,
     Compte,
     DepotComptes,
+    ErreurCompte,
 )
 from aiematour_joueurs.config import IDENTIFIANT_INSTANCE, Versions
 from aiematour_joueurs.limites import LimiteParAdresse
@@ -44,6 +47,30 @@ class DemandeSession(BaseModel):
 
     identifiant: str = Field(min_length=1, max_length=64)
     mot_de_passe: str = Field(min_length=MOT_DE_PASSE_MIN, max_length=MOT_DE_PASSE_MAX)
+
+
+class DemandeCompte(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    identifiant: str = Field(min_length=1, max_length=64)
+    pseudo: str = Field(min_length=1, max_length=64)
+    mot_de_passe: str = Field(min_length=MOT_DE_PASSE_MIN, max_length=MOT_DE_PASSE_MAX)
+    code: str = Field(min_length=1, max_length=CODE_INVITATION_MAX)
+    email: str | None = Field(default=None, max_length=EMAIL_MAX)
+
+
+class DemandeMotDePasse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    ancien: str = Field(min_length=1, max_length=MOT_DE_PASSE_MAX)
+    nouveau: str = Field(min_length=MOT_DE_PASSE_MIN, max_length=MOT_DE_PASSE_MAX)
+
+
+class DemandeEmail(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    # « null » retire l'adresse.
+    email: str | None = Field(max_length=EMAIL_MAX)
 
 
 class DemandeTicket(BaseModel):
@@ -100,6 +127,8 @@ def creer_application(
     journal: JournalResultats,
     cles_instances: Mapping[str, Ed25519PublicKey],
     versions: Versions,
+    limite_inscriptions: LimiteParAdresse,
+    inscription_autorisee: bool,
 ) -> FastAPI:
     app = FastAPI(title="AieMaTour - serveur de joueurs", openapi_url=None)
 
@@ -115,6 +144,8 @@ def creer_application(
         return {
             "compte_id": compte.compte_id,
             "pseudo": compte.pseudo,
+            # Le profil n'est rendu qu'à son propriétaire.
+            "email": compte.email,
             "statistiques": journal.statistiques(compte.compte_id),
         }
 
@@ -187,6 +218,63 @@ def creer_application(
             "expire_le": _date(expire_a),
             "profil": _profil(compte),
         }
+
+    @app.post("/v1/comptes", dependencies=A_JOUR)
+    def inscrire(demande: DemandeCompte, adresse: Adresse) -> dict[str, object]:
+        if not inscription_autorisee:
+            raise Refus(403, "inscription_fermee", "Les inscriptions sont fermées.")
+        # Tous les essais comptent, réussis compris : ni code deviné ni comptes
+        # créés en série.
+        if not limite_inscriptions.autoriser(adresse):
+            raise Refus(429, "trop_de_demandes", "Trop d'essais, patientez une minute.")
+        if not comptes.code_valide(demande.code):
+            logger.warning("Code d'invitation refusé depuis %s", adresse)
+            raise Refus(403, "code_invalide", "Code d'invitation incorrect.")
+        try:
+            compte = comptes.ajouter(
+                demande.identifiant,
+                demande.pseudo,
+                demande.mot_de_passe,
+                demande.email,
+            )
+        except ErreurCompte as erreur:
+            raise Refus(409, "compte_refuse", str(erreur)) from None
+        ouverte = comptes.ouvrir_session(compte.identifiant, demande.mot_de_passe)
+        assert ouverte is not None  # le compte vient d'être créé
+        session, expire_a, compte = ouverte
+        logger.info("Compte créé : %s (%s)", compte.identifiant, adresse)
+        return {
+            "session": session,
+            "expire_le": _date(expire_a),
+            "profil": _profil(compte),
+        }
+
+    @app.put("/v1/moi/mot-de-passe", status_code=204, dependencies=A_JOUR)
+    def changer_mot_de_passe(
+        demande: DemandeMotDePasse,
+        jeton: Annotated[str | None, Depends(jeton_presente)],
+        compte: Annotated[Compte, Depends(compte_exige)],
+        adresse: Adresse,
+    ) -> None:
+        assert jeton is not None  # garanti par compte_exige
+        # Une session volée ne doit pas permettre de deviner le mot de passe.
+        if not limite_essais.autoriser(adresse):
+            raise Refus(429, "trop_de_demandes", "Trop d'essais, patientez une minute.")
+        if not comptes.changer_son_mot_de_passe(
+            compte.compte_id, demande.ancien, demande.nouveau, jeton
+        ):
+            raise Refus(403, "mot_de_passe_incorrect", "Ancien mot de passe incorrect.")
+        limite_essais.rendre(adresse)
+        logger.info("Mot de passe changé par %s", compte.identifiant)
+
+    @app.put("/v1/moi/email", status_code=204, dependencies=A_JOUR)
+    def changer_email(
+        demande: DemandeEmail, compte: Annotated[Compte, Depends(compte_exige)]
+    ) -> None:
+        try:
+            comptes.definir_email(compte.compte_id, demande.email)
+        except ErreurCompte as erreur:
+            raise Refus(409, "compte_refuse", str(erreur)) from None
 
     @app.delete("/v1/sessions/courante", status_code=204)
     def fermer_session(

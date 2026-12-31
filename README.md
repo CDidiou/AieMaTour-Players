@@ -41,9 +41,21 @@ uv run aiematour-joueurs compte activer alice
 uv run aiematour-joueurs compte deconnecter alice              # ferme ses sessions
 ```
 
-Identifiant : 3 à 32 caractères (`a-z`, `0-9`, `.`, `_`, `-`). Mot de passe : 4 à 128 caractères. Le pseudo, affiché en jeu, est unique et ne commence pas par « Invité ».
+Identifiant : 3 à 32 caractères (`a-z`, `0-9`, `.`, `_`, `-`). Mot de passe : 8 à 128 caractères (un compte qui en a un plus court ne peut plus se connecter : lui en donner un nouveau). Le pseudo, affiché en jeu, est unique et ne commence pas par « Invité ».
 
 La base est `donnees/joueurs.db` : mots de passe hachés (Argon2) et empreintes des sessions (90 jours). La sauvegarder ; elle n'est pas versionnée.
+
+## Inscription par les joueurs
+
+1. Mettre `inscription.autorisee: true` dans `config/joueurs.yaml`, puis redémarrer.
+2. Définir le code d'invitation, à donner aux joueurs (changeable à tout moment, sans redémarrage) :
+
+```bash
+uv run aiematour-joueurs inscription code              # tiré au hasard et affiché
+uv run aiematour-joueurs inscription code mon-code     # au moins 6 caractères
+```
+
+Les joueurs créent ensuite leur compte depuis le client, et peuvent y changer leur mot de passe et leur adresse e-mail facultative. `compte lister` affiche les adresses ; `compte desactiver` écarte un compte.
 
 ## Résultats et statistiques
 
