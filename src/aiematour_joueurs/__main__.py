@@ -71,6 +71,22 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     retirer = actions.add_parser("retirer", help="ne plus proposer un thème")
     retirer.add_argument("instance")
     retirer.add_argument("theme")
+    historique = actions.add_parser("historique", help="publications d'un thème")
+    historique.add_argument("instance")
+    historique.add_argument("theme")
+    revenir = actions.add_parser("revenir", help="rétablir une publication antérieure")
+    revenir.add_argument("instance")
+    revenir.add_argument("theme")
+    revenir.add_argument(
+        "publication", nargs="?", type=int, help="absent : la précédente"
+    )
+    defaut = actions.add_parser("defaut", help="voir ou changer le thème par défaut")
+    defaut.add_argument("instance")
+    choix = defaut.add_mutually_exclusive_group()
+    choix.add_argument("theme", nargs="?", help="identifiant, ou « classic »")
+    choix.add_argument(
+        "--oublier", action="store_true", help="revenir à la configuration"
+    )
     resultats = commandes.add_parser("resultats", help="journal des duels")
     actions = resultats.add_subparsers(dest="action", required=True)
     actions.add_parser("lister", help="lister les résultats").add_argument(
@@ -183,6 +199,12 @@ def _inscription(config: Config, arguments: argparse.Namespace) -> None:
         print("L'inscription reste fermée : « inscription.autorisee: true ».")
 
 
+def _theme_configure(config: Config, instance_id: str) -> str | None:
+    return next(
+        (s.theme_defaut for s in config.serveurs if s.instance_id == instance_id), None
+    )
+
+
 def _theme(config: Config, arguments: argparse.Namespace) -> None:
     depot = DepotThemes(Path(config.donnees.themes))
     instances = [s.instance_id for s in config.serveurs]
@@ -197,12 +219,44 @@ def _theme(config: Config, arguments: argparse.Namespace) -> None:
             print(f"{identifiant} : {etat} (publication {numero}) sur {instance}")
         case "lister":
             for serveur in [instance] if instance else instances:
+                defaut = depot.defaut(serveur, _theme_configure(config, serveur))
                 for theme in depot.catalogue(serveur):
+                    marque = "  (par défaut)" if theme["id"] == defaut else ""
                     print(
                         f"{serveur:<16} {theme['id']:<16} publication "
                         f"{theme['publication']:<3} {theme['taille'] // 1024} Kio  "
-                        f"{theme['nom']}"
+                        f"{theme['nom']}{marque}"
                     )
+        case "historique":
+            publications = depot.historique(instance, arguments.theme)
+            if not publications:
+                raise ErreurConfig(f"Thème jamais publié : {arguments.theme}")
+            for p in publications:
+                date = datetime.fromtimestamp(p["publie_le"]).strftime("%Y-%m-%d %H:%M")
+                etat = "courante" if p["courante"] else "retirée" if p["retire"] else ""
+                print(
+                    f"{p['publication']:<3} {date}  {p['taille'] // 1024:>5} Kio  "
+                    f"{p['nom']:<24} {etat}".rstrip()
+                )
+        case "revenir":
+            source, numero = depot.revenir(
+                instance, arguments.theme, arguments.publication
+            )
+            print(
+                f"{arguments.theme} : la publication {numero} reprend la {source}"
+                if numero != source
+                else f"{arguments.theme} : la publication {source} est déjà courante"
+            )
+        case "defaut":
+            configure = _theme_configure(config, instance)
+            if arguments.oublier:
+                depot.oublier_defaut(instance)
+            elif arguments.theme:
+                depot.definir_defaut(instance, arguments.theme)
+            print(
+                f"Thème par défaut de {instance} : "
+                f"{depot.defaut(instance, configure) or 'classic'}"
+            )
         case "retirer":
             if not depot.retirer(instance, arguments.theme):
                 raise ErreurConfig(f"Thème non proposé : {arguments.theme}")

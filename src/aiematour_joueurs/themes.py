@@ -60,6 +60,8 @@ RESSOURCES: dict[str, dict[str, Limite]] = {
 }
 # Sections de couleurs et de mise en page, recopiées telles quelles.
 _DONNEES = ("general", "menu", "game")
+# Ce qu'une publication reprend d'une autre lors d'un retour arrière.
+_CONTENU = ("nom", "donnees", "ressources")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS publications (
@@ -70,6 +72,10 @@ CREATE TABLE IF NOT EXISTS publications (
     publie_le INTEGER NOT NULL,
     retire INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (instance_id, theme_id, publication)
+);
+CREATE TABLE IF NOT EXISTS defauts (
+    instance_id TEXT PRIMARY KEY,
+    theme_id TEXT NOT NULL
 );
 """
 
@@ -221,28 +227,130 @@ class DepotThemes:
                 "ORDER BY publication DESC LIMIT 1",
                 (instance_id, theme_id),
             ).fetchone()
-            numero = derniere[0] + 1 if derniere else 1
             if derniere and not derniere[2]:
                 precedent = json.loads(derniere[1])
                 if all(precedent[k] == v for k, v in manifeste.items()):
                     return derniere[0], False
-            complet = {
-                "version": 1,
-                "theme_id": theme_id,
-                "publication": numero,
-                **manifeste,
-            }
-            base.execute(
-                "INSERT INTO publications VALUES (?, ?, ?, ?, ?, 0)",
-                (
-                    instance_id,
-                    theme_id,
-                    numero,
-                    json.dumps(complet, ensure_ascii=False),
-                    int(time.time()),
-                ),
-            )
+            numero = self._ajouter(base, instance_id, theme_id, manifeste)
         return numero, True
+
+    def historique(self, instance_id: str, theme_id: str) -> list[dict]:
+        """Toutes les publications, de la plus ancienne à la plus récente."""
+        with self._base() as base:
+            lignes = base.execute(
+                "SELECT publication, manifeste, publie_le, retire FROM publications "
+                "WHERE instance_id = ? AND theme_id = ? ORDER BY publication",
+                (instance_id, theme_id),
+            ).fetchall()
+        # La publication proposée aux joueurs est la dernière, sauf thème retiré.
+        courante = lignes[-1][0] if lignes and not lignes[-1][3] else None
+        resultat = []
+        for numero, texte, publie_le, retire in lignes:
+            manifeste = json.loads(texte)
+            resultat.append(
+                {
+                    "publication": numero,
+                    "nom": manifeste["nom"],
+                    "taille": sum(r["taille"] for r in manifeste["ressources"]),
+                    "publie_le": publie_le,
+                    "retire": bool(retire),
+                    "courante": numero == courante,
+                    "contenu": {k: manifeste[k] for k in _CONTENU},
+                }
+            )
+        return resultat
+
+    def revenir(
+        self, instance_id: str, theme_id: str, publication: int | None = None
+    ) -> tuple[int, int]:
+        """Republie le contenu d'une publication antérieure.
+
+        Sans numéro : la dernière dont le contenu diffère de la publication courante.
+        Rend (numéro reproduit, numéro de la publication désormais courante).
+        """
+        historique = self.historique(instance_id, theme_id)
+        if not historique:
+            raise ErreurTheme(f"Thème jamais publié : {theme_id}")
+        courante = next((p for p in historique if p["courante"]), None)
+        if publication is None:
+            if courante is None:
+                raise ErreurTheme("Thème retiré : indiquer le numéro à rétablir.")
+            anciennes = [p for p in historique if p["contenu"] != courante["contenu"]]
+            if not anciennes:
+                raise ErreurTheme("Aucune publication précédente différente.")
+            source = anciennes[-1]
+        else:
+            trouvees = [p for p in historique if p["publication"] == publication]
+            if not trouvees:
+                raise ErreurTheme(f"Publication inconnue : {publication}")
+            source = trouvees[0]
+        if courante and source["contenu"] == courante["contenu"]:
+            return source["publication"], courante["publication"]
+        absents = [
+            r["id"]
+            for r in source["contenu"]["ressources"]
+            if self.fichier(r["sha256"]) is None
+        ]
+        if absents:
+            raise ErreurTheme("Fichiers disparus du serveur : " + ", ".join(absents))
+        with self._base() as base:
+            base.execute("BEGIN IMMEDIATE")
+            numero = self._ajouter(base, instance_id, theme_id, source["contenu"])
+        return source["publication"], numero
+
+    def _ajouter(
+        self,
+        base: sqlite3.Connection,
+        instance_id: str,
+        theme_id: str,
+        contenu: dict,
+    ) -> int:
+        numero = base.execute(
+            "SELECT COALESCE(MAX(publication), 0) + 1 FROM publications "
+            "WHERE instance_id = ? AND theme_id = ?",
+            (instance_id, theme_id),
+        ).fetchone()[0]
+        complet = {
+            "version": 1,
+            "theme_id": theme_id,
+            "publication": numero,
+            **contenu,
+        }
+        base.execute(
+            "INSERT INTO publications VALUES (?, ?, ?, ?, ?, 0)",
+            (
+                instance_id,
+                theme_id,
+                numero,
+                json.dumps(complet, ensure_ascii=False),
+                int(time.time()),
+            ),
+        )
+        return int(numero)
+
+    def definir_defaut(self, instance_id: str, theme_id: str) -> None:
+        """Prend le pas sur « theme_defaut » de la configuration, sans redémarrage."""
+        proposes = {t["id"] for t in self.catalogue(instance_id)}
+        if theme_id != THEME_EMBARQUE and theme_id not in proposes:
+            raise ErreurTheme(f"Thème non proposé : {theme_id}")
+        with self._base() as base:
+            base.execute(
+                "INSERT OR REPLACE INTO defauts VALUES (?, ?)", (instance_id, theme_id)
+            )
+
+    def oublier_defaut(self, instance_id: str) -> None:
+        with self._base() as base:
+            base.execute("DELETE FROM defauts WHERE instance_id = ?", (instance_id,))
+
+    def defaut(self, instance_id: str, configure: str | None) -> str | None:
+        """Le thème proposé à qui n'a rien choisi, s'il est encore disponible."""
+        with self._base() as base:
+            ligne = base.execute(
+                "SELECT theme_id FROM defauts WHERE instance_id = ?", (instance_id,)
+            ).fetchone()
+        voulu = ligne[0] if ligne else configure
+        proposes = {t["id"] for t in self.catalogue(instance_id)}
+        return voulu if voulu == THEME_EMBARQUE or voulu in proposes else None
 
     def _ecrire(self, empreinte: str, octets: bytes) -> None:
         cible = self._fichiers / empreinte

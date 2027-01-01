@@ -278,7 +278,9 @@ paths:
                 type: object
                 required: [themes, defaut]
                 properties:
-                  defaut: {type: [string, "null"]}
+                  defaut:
+                    type: [string, "null"]
+                    description: "Thème pour qui n'a rien choisi : un identifiant de la liste, ou « classic »."
                   themes:
                     type: array
                     items:

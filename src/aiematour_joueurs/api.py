@@ -335,8 +335,7 @@ def creer_application(
         instance = instance_ouverte(instance_id, compte)
         catalogue = themes.catalogue(instance_id)
         # Un défaut retiré ou jamais publié n'est pas proposé.
-        connus = {t["id"] for t in catalogue}
-        defaut = instance.theme_defaut if instance.theme_defaut in connus else None
+        defaut = themes.defaut(instance_id, instance.theme_defaut)
         return {"themes": catalogue, "defaut": defaut}
 
     @app.get(

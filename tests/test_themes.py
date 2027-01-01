@@ -159,3 +159,83 @@ def test_definition_refusee(dossier, sections):
 def test_classic_ne_se_publie_pas(depot, dossier):
     with pytest.raises(ErreurTheme, match="intégré"):
         depot.publier("maison", "classic", dossier)
+
+
+def _changer(dossier, cote):
+    (dossier / "images" / "golem.webp").write_bytes(_image(cote, "WEBP"))
+
+
+def _golem(depot, publication):
+    manifeste = depot.manifeste("maison", "medieval", publication)
+    return next(r for r in manifeste["ressources"] if r["id"] == "images.golem")
+
+
+def test_revenir_a_la_publication_precedente(depot, dossier):
+    depot.publier("maison", "medieval", dossier)
+    _changer(dossier, 64)
+    depot.publier("maison", "medieval", dossier)
+
+    assert depot.revenir("maison", "medieval") == (1, 3)
+
+    assert _golem(depot, 3) == _golem(depot, 1)
+    assert depot.catalogue("maison")[0]["publication"] == 3
+    assert [p["courante"] for p in depot.historique("maison", "medieval")] == [
+        False,
+        False,
+        True,
+    ]
+    # Republier le dossier fautif reste possible.
+    assert depot.publier("maison", "medieval", dossier) == (4, True)
+
+
+def test_revenir_a_un_numero(depot, dossier):
+    for cote in (32, 48, 64):
+        _changer(dossier, cote)
+        depot.publier("maison", "medieval", dossier)
+
+    assert depot.revenir("maison", "medieval", 1) == (1, 4)
+    assert depot.revenir("maison", "medieval", 1) == (1, 4)  # déjà ce contenu
+
+
+def test_retablir_un_theme_retire(depot, dossier):
+    depot.publier("maison", "medieval", dossier)
+    depot.retirer("maison", "medieval")
+
+    with pytest.raises(ErreurTheme, match="numéro"):
+        depot.revenir("maison", "medieval")
+    assert depot.revenir("maison", "medieval", 1) == (1, 2)
+    assert depot.catalogue("maison")[0]["publication"] == 2
+
+
+@pytest.mark.parametrize(
+    ("theme", "publication", "motif"),
+    [
+        ("absent", None, "jamais publié"),
+        ("medieval", None, "Aucune publication"),
+        ("medieval", 9, "inconnue"),
+    ],
+)
+def test_retour_impossible(depot, dossier, theme, publication, motif):
+    depot.publier("maison", "medieval", dossier)
+
+    with pytest.raises(ErreurTheme, match=motif):
+        depot.revenir("maison", theme, publication)
+
+
+def test_defaut_change_sans_redemarrer(depot, dossier):
+    instance = MAISON.model_copy(update={"theme_defaut": "medieval"})
+    depot.publier("maison", "medieval", dossier)
+    depot.publier("maison", "autre", dossier)
+    client = _client(themes=depot, instances=[instance])
+
+    def defaut():
+        return client.get("/v1/instances/maison/themes").json()["defaut"]
+
+    depot.definir_defaut("maison", "autre")
+    assert defaut() == "autre"
+    depot.definir_defaut("maison", "classic")
+    assert defaut() == "classic"
+    depot.oublier_defaut("maison")
+    assert defaut() == "medieval"
+    with pytest.raises(ErreurTheme, match="non proposé"):
+        depot.definir_defaut("maison", "absent")

@@ -86,11 +86,17 @@ Le thème `classic` est dans le client ; les autres se publient ici, pour un ser
 uv run aiematour-joueurs theme publier yoga themes/medieval      # nom du dossier = identifiant (--id pour un autre)
 uv run aiematour-joueurs theme lister [yoga]
 uv run aiematour-joueurs theme retirer yoga medieval
+uv run aiematour-joueurs theme historique yoga medieval          # publications, avec leur date
+uv run aiematour-joueurs theme revenir yoga medieval             # reprend la précédente
+uv run aiematour-joueurs theme revenir yoga medieval 2           # ou celle-ci
+uv run aiematour-joueurs theme defaut yoga medieval              # ou classic ; --oublier
 ```
 
 Pour créer un thème, copier `themes/medieval/` et changer `theme.json` et les images. Les six personnages sont obligatoires ; le reste vient du thème classique. Images de personnage : PNG ou WebP, 256 px et 100 Kio au plus ; thème entier : 8 Mio. Publier de nouveau crée une nouvelle publication, seulement si quelque chose a changé.
 
-`theme_defaut: medieval` dans la fiche d'un serveur de `config/joueurs.yaml` le propose aux joueurs qui n'ont rien choisi. Les thèmes publiés sont dans `donnees/themes/` : les sauvegarder avec la base.
+`revenir` ne réécrit rien : il crée une nouvelle publication avec le contenu d'une ancienne, que les joueurs reçoivent à leur prochaine connexion au serveur. Il rétablit aussi un thème retiré, avec un numéro.
+
+`theme defaut` choisit, sans redémarrage, le thème des joueurs qui n'ont rien choisi. Il prend le pas sur `theme_defaut` de `config/joueurs.yaml` jusqu'à `--oublier`. Les thèmes publiés sont dans `donnees/themes/` : les sauvegarder avec la base.
 
 ## Instance privée
 
