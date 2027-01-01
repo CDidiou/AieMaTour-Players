@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AieMaTour - serveur de joueurs
-  version: "1.2"
+  version: "1.3"
   description: >
     API du serveur de joueurs. JSON en UTF-8. HTTPS en production ; http:// est
     toléré en développement sur le réseau local. Une session de compte se
@@ -259,6 +259,74 @@ paths:
         "400": {$ref: "#/components/responses/Erreur"}
         "401": {$ref: "#/components/responses/Erreur"}
         "422": {$ref: "#/components/responses/Erreur"}
+  /v1/instances/{instance_id}/themes:
+    get:
+      summary: Thèmes proposés par un serveur de jeu
+      description: >
+        Le thème classique, intégré au client, n'y figure pas. Mêmes droits que
+        pour un ticket.
+      security: [{}, {session: []}]
+      parameters:
+        - {$ref: "#/components/parameters/Version"}
+        - {name: instance_id, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9-]{3,32}$"}}
+      responses:
+        "200":
+          description: Dernière publication de chaque thème
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [themes, defaut]
+                properties:
+                  defaut: {type: [string, "null"]}
+                  themes:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, nom, publication, taille]
+                      properties:
+                        id: {type: string, pattern: "^[a-z0-9_-]{1,32}$"}
+                        nom: {type: string, minLength: 1, maxLength: 64}
+                        publication: {type: integer, minimum: 1}
+                        taille: {type: integer, minimum: 0, description: Octets}
+        "400": {$ref: "#/components/responses/Erreur"}
+        "401": {$ref: "#/components/responses/Erreur"}
+        "403": {$ref: "#/components/responses/Erreur"}
+        "404": {$ref: "#/components/responses/Erreur"}
+        "426": {$ref: "#/components/responses/Erreur"}
+  /v1/instances/{instance_id}/themes/{theme_id}/{publication}:
+    get:
+      summary: Manifeste d'une publication (il ne change jamais)
+      security: [{}, {session: []}]
+      parameters:
+        - {$ref: "#/components/parameters/Version"}
+        - {name: instance_id, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9-]{3,32}$"}}
+        - {name: theme_id, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9_-]{1,32}$"}}
+        - {name: publication, in: path, required: true, schema: {type: integer, minimum: 1}}
+      responses:
+        "200":
+          description: Manifeste
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Manifeste"}
+        "400": {$ref: "#/components/responses/Erreur"}
+        "401": {$ref: "#/components/responses/Erreur"}
+        "403": {$ref: "#/components/responses/Erreur"}
+        "404": {$ref: "#/components/responses/Erreur"}
+        "426": {$ref: "#/components/responses/Erreur"}
+  /v1/fichiers/{sha256}:
+    get:
+      summary: Un fichier de thème, désigné par son empreinte
+      security: []
+      parameters:
+        - {name: sha256, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{64}$"}}
+      responses:
+        "200":
+          description: Contenu, à vérifier contre le manifeste
+          content:
+            application/octet-stream: {}
+        "400": {$ref: "#/components/responses/Erreur"}
+        "404": {$ref: "#/components/responses/Erreur"}
 components:
   parameters:
     Version:
@@ -270,6 +338,35 @@ components:
   securitySchemes:
     session: {type: http, scheme: bearer}
   schemas:
+    Manifeste:
+      type: object
+      required: [version, theme_id, publication, nom, donnees, ressources]
+      properties:
+        version: {const: 1}
+        theme_id: {type: string, pattern: "^[a-z0-9_-]{1,32}$"}
+        publication: {type: integer, minimum: 1}
+        nom: {type: string, minLength: 1, maxLength: 64}
+        donnees:
+          type: object
+          description: Couleurs et mise en page, comme dans les thèmes du client.
+          required: [general, menu, game]
+          properties:
+            general: {type: object}
+            menu: {type: object}
+            game: {type: object}
+        ressources:
+          type: array
+          items:
+            type: object
+            required: [id, format, taille, sha256]
+            properties:
+              id:
+                type: string
+                description: Identifiant logique, « images.golem » par exemple.
+                pattern: "^(images|polices|sons)\\.[a-z_]+$"
+              format: {enum: [png, webp, ttf, wav, ogg]}
+              taille: {type: integer, minimum: 1}
+              sha256: {type: string, pattern: "^[0-9a-f]{64}$"}
     Profil:
       type: object
       required: [compte_id, pseudo, email, statistiques]
@@ -327,6 +424,8 @@ components:
             - code_invalide
             - compte_refuse
             - mot_de_passe_incorrect
+            - theme_inconnu
+            - fichier_inconnu
         message: {type: string}
   responses:
     Erreur:

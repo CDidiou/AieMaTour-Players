@@ -1,4 +1,5 @@
-"""Commandes ``aiematour-joueurs`` : servir (par défaut), clés, comptes et résultats."""
+"""Commandes ``aiematour-joueurs`` : servir (par défaut), clés, comptes, résultats
+et thèmes."""
 
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from aiematour_joueurs.comptes import DepotComptes, ErreurCompte, generer_code
 from aiematour_joueurs.config import Config, ErreurConfig, charger
 from aiematour_joueurs.limites import LimiteParAdresse
 from aiematour_joueurs.resultats import JournalResultats
+from aiematour_joueurs.themes import DepotThemes
 from aiematour_joueurs.tickets import Emetteur
 
 logger = logging.getLogger("aiematour_joueurs")
@@ -57,6 +59,18 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     actions.add_parser("code", help="changer le code d'invitation").add_argument(
         "code", nargs="?", help="absent : un code est tiré au hasard"
     )
+    theme = commandes.add_parser("theme", help="thèmes des serveurs de jeu")
+    actions = theme.add_subparsers(dest="action", required=True)
+    publier = actions.add_parser("publier", help="publier un dossier de thème")
+    publier.add_argument("instance")
+    publier.add_argument("dossier", type=Path)
+    publier.add_argument("--id", help="identifiant (sinon le nom du dossier)")
+    actions.add_parser("lister", help="lister les thèmes proposés").add_argument(
+        "instance", nargs="?"
+    )
+    retirer = actions.add_parser("retirer", help="ne plus proposer un thème")
+    retirer.add_argument("instance")
+    retirer.add_argument("theme")
     resultats = commandes.add_parser("resultats", help="journal des duels")
     actions = resultats.add_subparsers(dest="action", required=True)
     actions.add_parser("lister", help="lister les résultats").add_argument(
@@ -169,6 +183,32 @@ def _inscription(config: Config, arguments: argparse.Namespace) -> None:
         print("L'inscription reste fermée : « inscription.autorisee: true ».")
 
 
+def _theme(config: Config, arguments: argparse.Namespace) -> None:
+    depot = DepotThemes(Path(config.donnees.themes))
+    instances = [s.instance_id for s in config.serveurs]
+    instance = arguments.instance
+    if instance is not None and instance not in instances:
+        raise ErreurConfig(f"Serveur de jeu inconnu : {instance}")
+    match arguments.action:
+        case "publier":
+            identifiant = arguments.id or arguments.dossier.resolve().name
+            numero, nouveau = depot.publier(instance, identifiant, arguments.dossier)
+            etat = "publié" if nouveau else "déjà à jour"
+            print(f"{identifiant} : {etat} (publication {numero}) sur {instance}")
+        case "lister":
+            for serveur in [instance] if instance else instances:
+                for theme in depot.catalogue(serveur):
+                    print(
+                        f"{serveur:<16} {theme['id']:<16} publication "
+                        f"{theme['publication']:<3} {theme['taille'] // 1024} Kio  "
+                        f"{theme['nom']}"
+                    )
+        case "retirer":
+            if not depot.retirer(instance, arguments.theme):
+                raise ErreurConfig(f"Thème non proposé : {arguments.theme}")
+            print("Thème retiré.")
+
+
 def _generer(config: Config) -> None:
     privee = Path(config.tickets.cle_privee)
     try:
@@ -207,6 +247,7 @@ def _servir(config: Config) -> None:
         config.versions,
         LimiteParAdresse(ESSAIS_PAR_MINUTE, 60.0),
         config.inscription.autorisee,
+        DepotThemes(Path(config.donnees.themes)),
     )
     uvicorn.run(
         app,
@@ -234,6 +275,8 @@ def main(argv: list[str] | None = None) -> None:
             _resultats(config, arguments)
         elif arguments.commande == "inscription":
             _inscription(config, arguments)
+        elif arguments.commande == "theme":
+            _theme(config, arguments)
         else:
             _servir(config)
     except (ErreurConfig, ValueError) as erreur:

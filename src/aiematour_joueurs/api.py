@@ -10,9 +10,9 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Path, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from aiematour_joueurs.annuaire import Annuaire, autorise
@@ -25,9 +25,10 @@ from aiematour_joueurs.comptes import (
     DepotComptes,
     ErreurCompte,
 )
-from aiematour_joueurs.config import IDENTIFIANT_INSTANCE, Versions
+from aiematour_joueurs.config import IDENTIFIANT_INSTANCE, Instance, Versions
 from aiematour_joueurs.limites import LimiteParAdresse
 from aiematour_joueurs.resultats import JournalResultats, ResultatRefuse, verifier
+from aiematour_joueurs.themes import EMPREINTE, IDENTIFIANT_THEME, DepotThemes
 from aiematour_joueurs.tickets import Emetteur
 from aiematour_joueurs.versions import EN_TETE_CLIENT, suffisante
 
@@ -129,6 +130,7 @@ def creer_application(
     versions: Versions,
     limite_inscriptions: LimiteParAdresse,
     inscription_autorisee: bool,
+    themes: DepotThemes,
 ) -> FastAPI:
     app = FastAPI(title="AieMaTour - serveur de joueurs", openapi_url=None)
 
@@ -311,6 +313,55 @@ def creer_application(
                 for s in annuaire.pour(compte)
             ]
         }
+
+    def instance_ouverte(instance_id: str, compte: Compte | None) -> Instance:
+        """La fiche, si ce joueur y a accès ; mêmes refus que pour un ticket."""
+        instance = annuaire.trouver(instance_id)
+        if instance is None:
+            raise Refus(404, "instance_inconnue", "Ce serveur de jeu est inconnu.")
+        if not autorise(instance, compte):
+            if compte is None:
+                raise Refus(403, "invites_refuses", "Ce serveur refuse les invités.")
+            raise Refus(
+                403, "instance_non_autorisee", "Ce serveur ne vous est pas ouvert."
+            )
+        return instance
+
+    Identifiant = Annotated[str, Path(pattern=IDENTIFIANT_INSTANCE)]
+    Theme = Annotated[str, Path(pattern=IDENTIFIANT_THEME)]
+
+    @app.get("/v1/instances/{instance_id}/themes", dependencies=A_JOUR)
+    def liste_themes(instance_id: Identifiant, compte: Facultatif) -> dict[str, object]:
+        instance = instance_ouverte(instance_id, compte)
+        catalogue = themes.catalogue(instance_id)
+        # Un défaut retiré ou jamais publié n'est pas proposé.
+        connus = {t["id"] for t in catalogue}
+        defaut = instance.theme_defaut if instance.theme_defaut in connus else None
+        return {"themes": catalogue, "defaut": defaut}
+
+    @app.get(
+        "/v1/instances/{instance_id}/themes/{theme_id}/{publication}",
+        dependencies=A_JOUR,
+    )
+    def manifeste(
+        instance_id: Identifiant,
+        theme_id: Theme,
+        publication: Annotated[int, Path(ge=1, le=1_000_000)],
+        compte: Facultatif,
+    ) -> dict:
+        instance_ouverte(instance_id, compte)
+        trouve = themes.manifeste(instance_id, theme_id, publication)
+        if trouve is None:
+            raise Refus(404, "theme_inconnu", "Ce thème n'est plus proposé.")
+        return trouve
+
+    # Sans session : l'empreinte ne se devine pas, elle vient d'un manifeste.
+    @app.get("/v1/fichiers/{empreinte}")
+    def fichier(empreinte: Annotated[str, Path(pattern=EMPREINTE)]) -> FileResponse:
+        chemin = themes.fichier(empreinte)
+        if chemin is None:
+            raise Refus(404, "fichier_inconnu", "Fichier absent.")
+        return FileResponse(chemin, media_type="application/octet-stream")
 
     @app.post("/v1/tickets", dependencies=A_JOUR)
     def tickets(

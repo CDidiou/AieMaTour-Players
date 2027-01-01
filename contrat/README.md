@@ -1,4 +1,4 @@
-# Contrat du serveur de joueurs (1.2)
+# Contrat du serveur de joueurs (1.3)
 
 Ce dossier est le seul lien entre ce serveur, le serveur de jeu et le client. Il est **écrit à la main** et la référence est ici ; le dépôt `aiematour` en garde une copie (`contracts/joueurs/`) pour ses tests.
 
@@ -16,6 +16,10 @@ Un JWT compact signé en Ed25519 : en-tête `{"alg": "EdDSA", "typ": "JWT", "kid
 ## Versions
 
 Le client annonce sa version par l'en-tête `X-AieMaTour-Version` ; trop ancien ou sans en-tête, il reçoit 426 `client_trop_ancien` avec un message à afficher. La réponse d'un ticket donne `version_min_serveur` : le client compare la version annoncée par `welcome` et n'utilise pas un serveur de jeu plus ancien. Seuls les trois nombres sont comparés.
+
+## Thèmes
+
+`GET /v1/instances/{instance_id}/themes` liste les thèmes d'un serveur de jeu ; chaque publication a un manifeste immuable, dont les fichiers se téléchargent par leur empreinte (`GET /v1/fichiers/{sha256}`). Le client vérifie la taille et l'empreinte avant tout usage. Le manifeste ne contient que des identifiants logiques, jamais de chemin. Une ressource facultative absente d'un thème est prise dans le thème classique du client.
 
 ## Vérification par le serveur de jeu
 

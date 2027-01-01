@@ -1,0 +1,55 @@
+{
+  "nom": {
+    "valeur": "Médiéval",
+    "description": "Thème médiéval fantastique — personnages alternatifs"
+  },
+  "general": {
+    "fond": "#F2E6C9",
+    "texte": "#2B2118",
+    "texte_secondaire": "#6B5842"
+  },
+  "images": {
+    "golem": "images/golem.webp",
+    "ninja": "images/ninja.webp",
+    "archer": "images/archer.webp",
+    "dragon": "images/dragon.webp",
+    "pirate": "images/pirate.webp",
+    "mage": "images/mage.webp"
+  },
+  "sons": {},
+  "menu": {
+    "fond": "#5AA050",
+    "surface": "#282837",
+    "accent": "#C846D2",
+    "primaire": "#DC3C3C",
+    "secondaire": "#326EE6",
+    "texte": "#FFFFFF",
+    "afficher_image": true,
+    "taille_titre": 26
+  },
+  "game": {
+    "selection": "#FFE600",
+    "terrain": {
+      "terrain": "#5AA050",
+      "riviere": "#4696D2",
+      "camp_a": "#326EE6",
+      "camp_b": "#DC3C3C",
+      "neutre": "#505050"
+    },
+    "hud": {
+      "surface": "#282837",
+      "energie": "#C846D2",
+      "texte": "#FFFFFF",
+      "taille_police": 16
+    },
+    "resultats": {
+      "victoire": "#64EB82",
+      "defaite": "#FF7373",
+      "egalite": "#DCDCDC"
+    },
+    "effets": {
+      "portee_alpha": 45,
+      "contour_portee_alpha": 120
+    }
+  }
+}

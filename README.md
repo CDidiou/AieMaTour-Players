@@ -78,6 +78,20 @@ L'annulation porte sur les résultats **reçus** depuis ce jour (UTC) et les sta
 
 La section `versions` de `config/joueurs.yaml` donne la version minimale du client (`client_min`) et du serveur de jeu (`serveur_jeu_min`). Un client trop ancien reçoit un message de mise à jour ; un serveur de jeu trop ancien est refusé par le client. Avant de relever `client_min`, installer le nouvel export sur les appareils.
 
+## Thèmes
+
+Le thème `classic` est dans le client ; les autres se publient ici, pour un serveur de jeu à la fois. Le serveur peut tourner pendant ce temps.
+
+```bash
+uv run aiematour-joueurs theme publier yoga themes/medieval      # nom du dossier = identifiant (--id pour un autre)
+uv run aiematour-joueurs theme lister [yoga]
+uv run aiematour-joueurs theme retirer yoga medieval
+```
+
+Pour créer un thème, copier `themes/medieval/` et changer `theme.json` et les images. Les six personnages sont obligatoires ; le reste vient du thème classique. Images de personnage : PNG ou WebP, 256 px et 100 Kio au plus ; thème entier : 8 Mio. Publier de nouveau crée une nouvelle publication, seulement si quelque chose a changé.
+
+`theme_defaut: medieval` dans la fiche d'un serveur de `config/joueurs.yaml` le propose aux joueurs qui n'ont rien choisi. Les thèmes publiés sont dans `donnees/themes/` : les sauvegarder avec la base.
+
 ## Instance privée
 
 Dans `config/joueurs.yaml`, réserver un serveur de jeu à certains comptes :

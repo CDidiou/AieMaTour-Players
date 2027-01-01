@@ -15,6 +15,7 @@ from pydantic import (
     model_validator,
 )
 
+from aiematour_joueurs.themes import IDENTIFIANT_THEME
 from aiematour_joueurs.versions import FORMAT_MINIMUM
 
 IDENTIFIANT_INSTANCE = r"^[a-z0-9-]{3,32}$"
@@ -42,6 +43,8 @@ class Tickets(_Strict):
 class Donnees(_Strict):
     # Comptes et sessions ; relatif au dossier de lancement.
     base: str = Field(default="donnees/joueurs.db", min_length=1)
+    # Thèmes publiés : leur liste et leurs fichiers.
+    themes: str = Field(default="donnees/themes", min_length=1)
 
 
 class Inscription(_Strict):
@@ -71,6 +74,8 @@ class Instance(_Strict):
     # Clé publique (PEM) qui vérifie les résultats de cette instance. Absente :
     # ses résultats sont refusés.
     cle_publique: str | None = Field(default=None, min_length=1)
+    # Thème proposé aux joueurs qui n'ont pas encore choisi. Absent : le classique.
+    theme_defaut: str | None = Field(default=None, pattern=IDENTIFIANT_THEME)
 
     @field_validator("comptes_autorises")
     @classmethod
