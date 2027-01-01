@@ -1,4 +1,4 @@
-# Contrat du serveur de joueurs (1.3)
+# Contrat du serveur de joueurs (1.5)
 
 Ce dossier est le seul lien entre ce serveur, le serveur de jeu et le client. Il est **écrit à la main** et la référence est ici ; le dépôt `aiematour` en garde une copie (`contracts/joueurs/`) pour ses tests.
 
@@ -23,7 +23,9 @@ Le client annonce sa version par l'en-tête `X-AieMaTour-Version` ; trop ancien 
 
 ## Portraits du Mode amusant
 
-`GET /v1/instances/{instance_id}/portraits` dit si le serveur de jeu propose le mode et donne la composition actuelle ; `…/portraits/{sha256}` en télécharge un. Mêmes droits que pour un ticket. Le client efface les portraits qui ne sont plus dans la composition.
+`GET /v1/instances/{instance_id}/portraits` dit si le serveur de jeu propose le mode et donne la composition actuelle ; `…/portraits/{sha256}` en télécharge un. Mêmes droits que pour un ticket, mais **jamais pour un invité**. Le client efface les portraits qui ne sont plus dans la composition, et tous à la déconnexion.
+
+Les routes `/v1/moi/…` du mode amusant portent l'échange des selfies : un compte majeur envoie sa photo (avec la version du texte de consentement donnée par `GET /v1/moi/amusant`), reçoit plus tard des propositions, les accepte ou les refuse, puis autorise leur diffusion serveur de jeu par serveur de jeu. `DELETE /v1/moi/selfie` efface tout.
 
 ## Vérification par le serveur de jeu
 

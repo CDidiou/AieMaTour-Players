@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AieMaTour - serveur de joueurs
-  version: "1.4"
+  version: "1.5"
   description: >
     API du serveur de joueurs. JSON en UTF-8. HTTPS en production ; http:// est
     toléré en développement sur le réseau local. Une session de compte se
@@ -74,6 +74,10 @@ paths:
                 mot_de_passe: {type: string, minLength: 8, maxLength: 128}
                 code: {type: string, minLength: 1, maxLength: 64}
                 email: {type: [string, "null"], maxLength: 254}
+                date_naissance:
+                  type: [string, "null"]
+                  format: date
+                  description: Absente, le joueur est traité comme mineur jusqu'à ce qu'il la déclare.
       responses:
         "200":
           description: Compte créé
@@ -333,8 +337,9 @@ paths:
     get:
       summary: Portraits du Mode amusant d'un serveur de jeu
       description: >
-        Mêmes droits que pour un ticket. « disponible » est faux quand le serveur de
-        jeu ne propose pas le mode ; le client efface alors les portraits gardés.
+        Mêmes droits que pour un ticket. « disponible » est faux pour un invité et
+        quand le serveur de jeu ne propose pas le mode ; le client efface alors les
+        portraits gardés.
       security: [{}, {session: []}]
       parameters:
         - {$ref: "#/components/parameters/Version"}
@@ -368,7 +373,7 @@ paths:
   /v1/instances/{instance_id}/portraits/{empreinte}:
     get:
       summary: Un portrait de la composition actuelle
-      security: [{}, {session: []}]
+      security: [{session: []}]
       parameters:
         - {$ref: "#/components/parameters/Version"}
         - {name: instance_id, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9-]{3,32}$"}}
@@ -378,6 +383,174 @@ paths:
           description: Image WebP
           content:
             image/webp: {schema: {type: string, format: binary}}
+        "400": {$ref: "#/components/responses/Erreur"}
+        "401": {$ref: "#/components/responses/Erreur"}
+        "403": {$ref: "#/components/responses/Erreur"}
+        "404": {$ref: "#/components/responses/Erreur"}
+        "426": {$ref: "#/components/responses/Erreur"}
+  /v1/moi/amusant:
+    get:
+      summary: Son âge, son selfie, ses portraits et ses accords
+      security: [{session: []}]
+      parameters: [{$ref: "#/components/parameters/Version"}]
+      responses:
+        "200":
+          description: État du mode amusant pour ce compte
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [date_naissance, majeur, consentement, selfie, portraits, serveurs]
+                properties:
+                  date_naissance: {type: [string, "null"], format: date}
+                  majeur: {type: boolean}
+                  consentement: {type: integer, description: Version du texte à accepter}
+                  selfie:
+                    type: [object, "null"]
+                    required: [depose_le, efface_le]
+                    properties:
+                      depose_le: {type: string, format: date-time}
+                      efface_le: {type: string, format: date-time}
+                  portraits:
+                    type: array
+                    items:
+                      type: object
+                      required: [personnage, etat, sha256]
+                      properties:
+                        personnage: {enum: [golem, ninja, archer, dragon, pirate, mage]}
+                        etat: {enum: [propose, accepte]}
+                        sha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+                  serveurs:
+                    type: array
+                    description: Serveurs de jeu proposant le mode et ouverts au compte.
+                    items:
+                      type: object
+                      required: [instance_id, nom, autorise]
+                      properties:
+                        instance_id: {type: string}
+                        nom: {type: string}
+                        autorise: {type: boolean}
+        "400": {$ref: "#/components/responses/Erreur"}
+        "401": {$ref: "#/components/responses/Erreur"}
+        "426": {$ref: "#/components/responses/Erreur"}
+  /v1/moi/date-naissance:
+    put:
+      summary: Déclarer sa date de naissance, une seule fois
+      security: [{session: []}]
+      parameters: [{$ref: "#/components/parameters/Version"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [date_naissance]
+              properties:
+                date_naissance: {type: string, format: date}
+      responses:
+        "204": {description: Enregistrée}
+        "400": {$ref: "#/components/responses/Erreur"}
+        "401": {$ref: "#/components/responses/Erreur"}
+        "409": {$ref: "#/components/responses/Erreur"}
+        "426": {$ref: "#/components/responses/Erreur"}
+  /v1/moi/selfie:
+    put:
+      summary: Envoyer son selfie (comptes majeurs)
+      description: >
+        La photo (JPEG, PNG ou WebP, 12 Mio et 256 pixels de côté au moins) est le
+        corps de la demande. Elle est redressée, réduite, débarrassée de ses
+        métadonnées, gardée 90 jours et remplace la précédente. 5 envois par
+        compte et par tranche de 10 minutes.
+      security: [{session: []}]
+      parameters:
+        - {$ref: "#/components/parameters/Version"}
+        - {name: consentement, in: query, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: {}
+      responses:
+        "204": {description: Photo gardée}
+        "400": {$ref: "#/components/responses/Erreur"}
+        "401": {$ref: "#/components/responses/Erreur"}
+        "403": {$ref: "#/components/responses/Erreur"}
+        "413": {$ref: "#/components/responses/Erreur"}
+        "422": {$ref: "#/components/responses/Erreur"}
+        "426": {$ref: "#/components/responses/Erreur"}
+        "429": {$ref: "#/components/responses/Erreur"}
+    delete:
+      summary: Effacer son selfie, ses portraits et ses accords
+      security: [{session: []}]
+      parameters: [{$ref: "#/components/parameters/Version"}]
+      responses:
+        "204": {description: Tout est effacé}
+        "401": {$ref: "#/components/responses/Erreur"}
+        "426": {$ref: "#/components/responses/Erreur"}
+  /v1/moi/portraits/{empreinte}:
+    get:
+      summary: Un de ses portraits, proposé ou accepté
+      security: [{session: []}]
+      parameters:
+        - {$ref: "#/components/parameters/Version"}
+        - {name: empreinte, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{64}$"}}
+      responses:
+        "200":
+          description: Image WebP
+          content:
+            image/webp: {schema: {type: string, format: binary}}
+        "400": {$ref: "#/components/responses/Erreur"}
+        "401": {$ref: "#/components/responses/Erreur"}
+        "404": {$ref: "#/components/responses/Erreur"}
+        "426": {$ref: "#/components/responses/Erreur"}
+  /v1/moi/portraits/{personnage}:
+    post:
+      summary: Accepter ou refuser une proposition
+      description: L'empreinte désigne l'image que le joueur a vue.
+      security: [{session: []}]
+      parameters:
+        - {$ref: "#/components/parameters/Version"}
+        - {name: personnage, in: path, required: true, schema: {enum: [golem, ninja, archer, dragon, pirate, mage]}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sha256, accepte]
+              properties:
+                sha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+                accepte: {type: boolean}
+      responses:
+        "204": {description: Réponse prise en compte}
+        "400": {$ref: "#/components/responses/Erreur"}
+        "401": {$ref: "#/components/responses/Erreur"}
+        "403": {$ref: "#/components/responses/Erreur"}
+        "409": {$ref: "#/components/responses/Erreur"}
+        "426": {$ref: "#/components/responses/Erreur"}
+  /v1/moi/serveurs/{instance_id}/portraits:
+    put:
+      summary: Autoriser ou retirer ses portraits sur un serveur de jeu
+      description: >
+        Tous les comptes de ce serveur verront les portraits que l'administrateur
+        choisira. Retirer son accord est toujours possible.
+      security: [{session: []}]
+      parameters:
+        - {$ref: "#/components/parameters/Version"}
+        - {name: instance_id, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9-]{3,32}$"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [autorise]
+              properties:
+                autorise: {type: boolean}
+      responses:
+        "204": {description: Enregistré}
         "400": {$ref: "#/components/responses/Erreur"}
         "401": {$ref: "#/components/responses/Erreur"}
         "403": {$ref: "#/components/responses/Erreur"}
@@ -482,6 +655,9 @@ components:
             - mot_de_passe_incorrect
             - theme_inconnu
             - fichier_inconnu
+            - selfie_reserve_aux_majeurs
+            - photo_refusee
+            - proposition_absente
         message: {type: string}
   responses:
     Erreur:

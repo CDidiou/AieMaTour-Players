@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
-from test_api import MAISON, PRIVEE, _client, _conforme
+from test_api import MAISON, PRIVEE, _avec, _client, _conforme, _entrer
 
 from aiematour_joueurs.portraits import DepotPortraits, ErreurPortrait, convertir
 from aiematour_joueurs.themes import PERSONNAGES
@@ -76,29 +76,45 @@ def test_dossier_sans_portrait(depot, tmp_path):
         depot.publier("maison", tmp_path)
 
 
+def _compte(client):
+    return _avec(_entrer(client))
+
+
 def test_telecharger(depot, dossier):
     depot.publier("maison", dossier)
     client = _client(portraits=depot, instances=[AMUSANT])
+    entetes = _compte(client)
 
-    liste = client.get(LISTE)
+    liste = client.get(LISTE, headers=entetes)
 
     _conforme(liste.json(), "/v1/instances/{instance_id}/portraits", "get", 200)
     assert liste.json()["disponible"] is True
     for portrait in liste.json()["portraits"]:
-        reponse = client.get(f"{LISTE}/{portrait['sha256']}")
+        reponse = client.get(f"{LISTE}/{portrait['sha256']}", headers=entetes)
         assert hashlib.sha256(reponse.content).hexdigest() == portrait["sha256"]
         assert reponse.headers["cache-control"] == "private, no-store"
         # Jamais par la route publique des thèmes.
         assert client.get("/v1/fichiers/" + portrait["sha256"]).status_code == 404
 
 
+def test_jamais_pour_les_invites(depot, dossier):
+    depot.publier("maison", dossier)
+    empreinte = depot.composition("maison")[0]["sha256"]
+    client = _client(portraits=depot, instances=[AMUSANT])
+
+    assert client.get(LISTE).json() == {"disponible": False, "portraits": []}
+    assert client.get(f"{LISTE}/{empreinte}").status_code in (401, 404)
+
+
 def test_mode_non_autorise(depot, dossier):
     depot.publier("maison", dossier)
     empreinte = depot.composition("maison")[0]["sha256"]
     client = _client(portraits=depot, instances=[MAISON])
+    entetes = _compte(client)
 
-    assert client.get(LISTE).json() == {"disponible": False, "portraits": []}
-    assert client.get(f"{LISTE}/{empreinte}").status_code == 404
+    reponse = client.get(LISTE, headers=entetes)
+    assert reponse.json() == {"disponible": False, "portraits": []}
+    assert client.get(f"{LISTE}/{empreinte}", headers=entetes).status_code == 404
     assert "mode_amusant" not in client.get("/v1/serveurs").json()["serveurs"][0]
 
 
@@ -114,9 +130,10 @@ def test_retirer_efface_les_fichiers(depot, dossier, tmp_path):
     depot.publier("maison", dossier)
     golem = depot.composition("maison")[0]["sha256"]
     client = _client(portraits=depot, instances=[AMUSANT])
+    entetes = _compte(client)
 
     assert depot.retirer("maison", "golem") == 1
-    assert client.get(f"{LISTE}/{golem}").status_code == 404
+    assert client.get(f"{LISTE}/{golem}", headers=entetes).status_code == 404
     assert len(_fichiers(tmp_path / "depot")) == 1
     assert depot.retirer("maison") == 1
     assert _fichiers(tmp_path / "depot") == []

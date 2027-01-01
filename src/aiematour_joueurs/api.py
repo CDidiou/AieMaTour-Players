@@ -6,15 +6,19 @@
 import ipaddress
 import logging
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from pathlib import Path as FichierLocal
 from typing import Annotated
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import Depends, FastAPI, Path, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from aiematour_joueurs import amusant
 from aiematour_joueurs.annuaire import Annuaire, autorise
 from aiematour_joueurs.comptes import (
     CODE_INVITATION_MAX,
@@ -24,16 +28,40 @@ from aiematour_joueurs.comptes import (
     Compte,
     DepotComptes,
     ErreurCompte,
+    majeur,
 )
 from aiematour_joueurs.config import IDENTIFIANT_INSTANCE, Instance, Versions
 from aiematour_joueurs.limites import LimiteParAdresse
 from aiematour_joueurs.portraits import DepotPortraits
 from aiematour_joueurs.resultats import JournalResultats, ResultatRefuse, verifier
-from aiematour_joueurs.themes import EMPREINTE, IDENTIFIANT_THEME, DepotThemes
+from aiematour_joueurs.selfies import (
+    CONSENTEMENT,
+    SELFIE_OCTETS_MAX,
+    DepotSelfies,
+    ErreurSelfie,
+)
+from aiematour_joueurs.themes import (
+    EMPREINTE,
+    IDENTIFIANT_THEME,
+    PERSONNAGES,
+    DepotThemes,
+)
 from aiematour_joueurs.tickets import Emetteur
 from aiematour_joueurs.versions import EN_TETE_CLIENT, suffisante
 
 logger = logging.getLogger(__name__)
+
+
+FORMAT_DATE = r"^\d{4}-\d{2}-\d{2}$"
+
+
+def _jour(texte: str | None) -> date | None:
+    if texte is None:
+        return None
+    try:
+        return date.fromisoformat(texte)
+    except ValueError:
+        raise Refus(400, "requete_invalide", "Date de naissance incorrecte.") from None
 
 
 class Refus(Exception):
@@ -59,6 +87,28 @@ class DemandeCompte(BaseModel):
     mot_de_passe: str = Field(min_length=MOT_DE_PASSE_MIN, max_length=MOT_DE_PASSE_MAX)
     code: str = Field(min_length=1, max_length=CODE_INVITATION_MAX)
     email: str | None = Field(default=None, max_length=EMAIL_MAX)
+    # Absente (ancien client) : le joueur est traité comme mineur jusqu'à ce qu'il
+    # la déclare.
+    date_naissance: str | None = Field(default=None, pattern=FORMAT_DATE)
+
+
+class DemandeNaissance(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    date_naissance: str = Field(pattern=FORMAT_DATE)
+
+
+class Reponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    sha256: str = Field(pattern=EMPREINTE)
+    accepte: bool
+
+
+class Autorisation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    autorise: bool
 
 
 class DemandeMotDePasse(BaseModel):
@@ -133,8 +183,25 @@ def creer_application(
     inscription_autorisee: bool,
     themes: DepotThemes,
     portraits: DepotPortraits,
+    selfies: DepotSelfies,
 ) -> FastAPI:
     app = FastAPI(title="AieMaTour - serveur de joueurs", openapi_url=None)
+    # CORS: Cross-Origin Resource Sharing
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[
+            "https://aiematourclient.duckdns.org:16880",
+        ],
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "x-aiematour-version",
+        ],
+    )
+
+    limite_selfies = LimiteParAdresse(5, 600.0)  # ici par compte
 
     @app.exception_handler(Refus)
     async def refuser(_: Request, refus: Refus) -> JSONResponse:
@@ -240,6 +307,7 @@ def creer_application(
                 demande.pseudo,
                 demande.mot_de_passe,
                 demande.email,
+                _jour(demande.date_naissance),
             )
         except ErreurCompte as erreur:
             raise Refus(409, "compte_refuse", str(erreur)) from None
@@ -366,34 +434,155 @@ def creer_application(
             raise Refus(404, "fichier_inconnu", "Fichier absent.")
         return FileResponse(chemin, media_type="application/octet-stream")
 
-    # Des visages : mêmes droits que pour un ticket, jamais par la route publique.
+    # Des visages : réservés aux comptes, jamais par la route publique.
     @app.get("/v1/instances/{instance_id}/portraits", dependencies=A_JOUR)
     def liste_portraits(
         instance_id: Identifiant, compte: Facultatif
     ) -> dict[str, object]:
         instance = instance_ouverte(instance_id, compte)
-        composition = (
-            portraits.composition(instance_id) if instance.mode_amusant else []
-        )
-        return {"disponible": instance.mode_amusant, "portraits": composition}
+        if not instance.mode_amusant or compte is None:
+            return {"disponible": False, "portraits": []}
+        composition = amusant.composition(comptes, selfies, portraits, instance)
+        return {"disponible": True, "portraits": [e for e, _ in composition]}
 
     @app.get("/v1/instances/{instance_id}/portraits/{empreinte}", dependencies=A_JOUR)
     def portrait(
         instance_id: Identifiant,
         empreinte: Annotated[str, Path(pattern=EMPREINTE)],
-        compte: Facultatif,
+        compte: Annotated[Compte, Depends(compte_exige)],
     ) -> FileResponse:
         instance = instance_ouverte(instance_id, compte)
-        chemin = (
-            portraits.fichier(instance_id, empreinte) if instance.mode_amusant else None
-        )
-        if chemin is None:
-            raise Refus(404, "fichier_inconnu", "Fichier absent.")
+        if instance.mode_amusant:
+            for entree, chemin in amusant.composition(
+                comptes, selfies, portraits, instance
+            ):
+                if entree["sha256"] == empreinte:
+                    return _image(chemin)
+        raise Refus(404, "fichier_inconnu", "Fichier absent.")
+
+    def _image(chemin: FichierLocal) -> FileResponse:
         return FileResponse(
             chemin,
             media_type="image/webp",
             headers={"Cache-Control": "private, no-store"},
         )
+
+    # --- Le selfie du joueur et ses portraits ---------------------------------
+
+    def adulte(compte: Annotated[Compte, Depends(compte_exige)]) -> Compte:
+        if not majeur(compte.naissance, date.today()):
+            raise Refus(403, "selfie_reserve_aux_majeurs", "Réservé aux majeurs.")
+        return compte
+
+    Joueur = Annotated[Compte, Depends(compte_exige)]
+    Adulte = Annotated[Compte, Depends(adulte)]
+    Personnage = Annotated[str, Path(pattern="^(" + "|".join(PERSONNAGES) + ")$")]
+
+    def serveurs_amusants(compte: Compte) -> list[Instance]:
+        return [s for s in annuaire.pour(compte) if s.mode_amusant]
+
+    def serveurs_du_joueur(compte: Compte, autorisees: set[str]) -> list[dict]:
+        """Ceux qu'il peut autoriser, et ceux où son accord reste à retirer."""
+        noms = {s.instance_id: s.nom for s in serveurs_amusants(compte)}
+        for instance_id in sorted(autorisees - noms.keys()):
+            connu = annuaire.trouver(instance_id)
+            noms[instance_id] = connu.nom if connu else instance_id
+        return [
+            {"instance_id": i, "nom": nom, "autorise": i in autorisees}
+            for i, nom in noms.items()
+        ]
+
+    @app.get("/v1/moi/amusant", dependencies=A_JOUR)
+    def mon_mode_amusant(compte: Joueur) -> dict[str, object]:
+        depot = selfies.selfie(compte.compte_id)
+        autorisees = selfies.autorisees(compte.compte_id)
+        return {
+            "date_naissance": compte.naissance and compte.naissance.isoformat(),
+            "majeur": majeur(compte.naissance, date.today()),
+            "consentement": CONSENTEMENT,
+            "selfie": depot
+            and {"depose_le": _date(depot[0]), "efface_le": _date(depot[1])},
+            "portraits": [
+                {k: p[k] for k in ("personnage", "etat", "sha256")}
+                for p in selfies.portraits(compte.compte_id)
+            ],
+            "serveurs": serveurs_du_joueur(compte, autorisees),
+        }
+
+    @app.put("/v1/moi/date-naissance", status_code=204, dependencies=A_JOUR)
+    def declarer_naissance(demande: DemandeNaissance, compte: Joueur) -> None:
+        naissance = _jour(demande.date_naissance)
+        assert naissance is not None
+        try:
+            nouvelle = comptes.declarer_naissance(compte.compte_id, naissance)
+        except ErreurCompte as erreur:
+            raise Refus(409, "compte_refuse", str(erreur)) from None
+        if not nouvelle:
+            raise Refus(
+                409,
+                "compte_refuse",
+                "La date est déjà enregistrée : voyez l'administrateur.",
+            )
+
+    # La photo est le corps de la demande ; elle est lue par morceaux, bornée.
+    @app.put("/v1/moi/selfie", status_code=204, dependencies=A_JOUR)
+    async def deposer_selfie(
+        request: Request, compte: Adulte, consentement: int = 0
+    ) -> None:
+        if not limite_selfies.autoriser(compte.compte_id):
+            raise Refus(429, "trop_de_demandes", "Trop d'envois, patientez.")
+        octets = bytearray()
+        async for morceau in request.stream():
+            octets += morceau
+            if len(octets) > SELFIE_OCTETS_MAX:
+                raise Refus(413, "photo_refusee", "Photo trop lourde (12 Mo au plus).")
+        try:
+            await run_in_threadpool(
+                selfies.deposer, compte.compte_id, bytes(octets), consentement
+            )
+        except ErreurSelfie as erreur:
+            raise Refus(422, "photo_refusee", str(erreur)) from None
+        logger.info("Selfie déposé par %s", compte.identifiant)
+
+    # Aussi pour un compte devenu mineur après correction : effacer reste permis.
+    @app.delete("/v1/moi/selfie", status_code=204, dependencies=A_JOUR)
+    def effacer_selfie(compte: Joueur) -> None:
+        selfies.effacer(compte.compte_id)
+        logger.info("Selfie et portraits effacés : %s", compte.identifiant)
+
+    @app.get("/v1/moi/portraits/{empreinte}", dependencies=A_JOUR)
+    def mon_portrait(
+        empreinte: Annotated[str, Path(pattern=EMPREINTE)], compte: Joueur
+    ) -> FileResponse:
+        chemin = selfies.image(compte.compte_id, empreinte)
+        if chemin is None:
+            raise Refus(404, "fichier_inconnu", "Fichier absent.")
+        return _image(chemin)
+
+    @app.post("/v1/moi/portraits/{personnage}", status_code=204, dependencies=A_JOUR)
+    def repondre(personnage: Personnage, demande: Reponse, compte: Adulte) -> None:
+        try:
+            selfies.repondre(
+                compte.compte_id, personnage, demande.sha256, demande.accepte
+            )
+        except ErreurSelfie as erreur:
+            raise Refus(409, "proposition_absente", str(erreur)) from None
+
+    @app.put(
+        "/v1/moi/serveurs/{instance_id}/portraits",
+        status_code=204,
+        dependencies=A_JOUR,
+    )
+    def autoriser_portraits(
+        instance_id: Identifiant, demande: Autorisation, compte: Joueur
+    ) -> None:
+        # Retirer son accord reste possible quel que soit l'état du serveur.
+        if demande.autorise:
+            if not majeur(compte.naissance, date.today()):
+                raise Refus(403, "selfie_reserve_aux_majeurs", "Réservé aux majeurs.")
+            if instance_id not in {s.instance_id for s in serveurs_amusants(compte)}:
+                raise Refus(404, "instance_inconnue", "Ce serveur de jeu est inconnu.")
+        selfies.autoriser(instance_id, compte.compte_id, demande.autorise)
 
     @app.post("/v1/tickets", dependencies=A_JOUR)
     def tickets(

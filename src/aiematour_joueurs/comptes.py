@@ -15,6 +15,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from argon2 import PasswordHasher
@@ -24,6 +25,7 @@ DUREE_SESSION_S = 90 * 24 * 3600
 MOT_DE_PASSE_MIN, MOT_DE_PASSE_MAX = 8, 128
 CODE_INVITATION_MIN, CODE_INVITATION_MAX = 6, 64
 EMAIL_MAX = 254
+MAJORITE = 18  # ans ; en dessous, pas de selfie
 IDENTIFIANT = re.compile(r"[a-z0-9._-]{3,32}")
 # Contrôle de forme seulement : aucun message n'est envoyé par ce serveur.
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
@@ -39,7 +41,8 @@ CREATE TABLE IF NOT EXISTS comptes (
     pseudo_cle TEXT NOT NULL UNIQUE,
     mot_de_passe TEXT NOT NULL,
     actif INTEGER NOT NULL DEFAULT 1,
-    email TEXT
+    email TEXT,
+    naissance TEXT
 );
 CREATE TABLE IF NOT EXISTS reglages (
     cle TEXT PRIMARY KEY,
@@ -64,6 +67,29 @@ class Compte:
     pseudo: str
     actif: bool
     email: str | None = None
+    naissance: date | None = None  # inconnue : le joueur est traité comme mineur
+
+
+def majeur(naissance: date | None, aujourd_hui: date) -> bool:
+    if naissance is None:
+        return False
+    anniversaire_passe = (aujourd_hui.month, aujourd_hui.day) >= (
+        naissance.month,
+        naissance.day,
+    )
+    return aujourd_hui.year - naissance.year - (not anniversaire_passe) >= MAJORITE
+
+
+def _naissance(naissance: date | None) -> str | None:
+    if naissance is None:
+        return None
+    if not date(1900, 1, 1) <= naissance <= date.today():
+        raise ErreurCompte("Date de naissance incorrecte.")
+    return naissance.isoformat()
+
+
+def _date(texte: str | None) -> date | None:
+    return date.fromisoformat(texte) if texte else None
 
 
 def normaliser(identifiant: str) -> str:
@@ -122,6 +148,8 @@ class DepotComptes:
             colonnes = [c[1] for c in base.execute("PRAGMA table_info(comptes)")]
             if "email" not in colonnes:
                 base.execute("ALTER TABLE comptes ADD COLUMN email TEXT")
+            if "naissance" not in colonnes:
+                base.execute("ALTER TABLE comptes ADD COLUMN naissance TEXT")
 
     @contextmanager
     def _base(self) -> Iterator[sqlite3.Connection]:
@@ -143,6 +171,7 @@ class DepotComptes:
         pseudo: str,
         mot_de_passe: str,
         email: str | None = None,
+        naissance: date | None = None,
     ) -> Compte:
         identifiant, pseudo = normaliser(identifiant), pseudo.strip()
         if not IDENTIFIANT.fullmatch(identifiant):
@@ -155,13 +184,20 @@ class DepotComptes:
             raise ErreurCompte("Un pseudo ne peut pas commencer par « Invité ».")
         _verifier_mot_de_passe(mot_de_passe)
         compte = Compte(
-            secrets.token_hex(16), identifiant, pseudo, True, _adresse(email)
+            secrets.token_hex(16),
+            identifiant,
+            pseudo,
+            True,
+            _adresse(email),
+            naissance,
         )
+        jour = _naissance(naissance)
         try:
             with self._base() as base:
                 base.execute(
                     "INSERT INTO comptes (compte_id, identifiant, pseudo, pseudo_cle, "
-                    "mot_de_passe, actif, email) VALUES (?, ?, ?, ?, ?, 1, ?)",
+                    "mot_de_passe, actif, email, naissance) "
+                    "VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
                     (
                         compte.compte_id,
                         identifiant,
@@ -169,6 +205,7 @@ class DepotComptes:
                         pseudo.casefold(),
                         self._hacheur.hash(mot_de_passe),
                         compte.email,
+                        jour,
                     ),
                 )
         except sqlite3.IntegrityError:
@@ -178,10 +215,39 @@ class DepotComptes:
     def lister(self) -> list[Compte]:
         with self._base() as base:
             lignes = base.execute(
-                "SELECT compte_id, identifiant, pseudo, actif, email FROM comptes "
-                "ORDER BY identifiant"
+                "SELECT compte_id, identifiant, pseudo, actif, email, naissance "
+                "FROM comptes ORDER BY identifiant"
             ).fetchall()
-        return [Compte(i, n, p, bool(a), e) for i, n, p, a, e in lignes]
+        return [Compte(i, n, p, bool(a), e, _date(d)) for i, n, p, a, e, d in lignes]
+
+    def trouver(self, identifiant: str) -> Compte:
+        cherche = normaliser(identifiant)
+        for compte in self.lister():
+            if compte.identifiant == cherche:
+                return compte
+        raise ErreurCompte(f"Compte inconnu : {identifiant}")
+
+    def corriger_naissance(self, identifiant: str, naissance: date) -> None:
+        """Réservé à l'administrateur : le joueur ne déclare sa date qu'une fois."""
+        jour = _naissance(naissance)
+        with self._base() as base:
+            base.execute(
+                "UPDATE comptes SET naissance = ? WHERE compte_id = ?",
+                (jour, self._compte_id(base, identifiant)),
+            )
+
+    def declarer_naissance(self, compte_id: str, naissance: date) -> bool:
+        """``False`` si une date est déjà enregistrée."""
+        jour = _naissance(naissance)
+        with self._base() as base:
+            return (
+                base.execute(
+                    "UPDATE comptes SET naissance = ? "
+                    "WHERE compte_id = ? AND naissance IS NULL",
+                    (jour, compte_id),
+                ).rowcount
+                == 1
+            )
 
     def changer_mot_de_passe(self, identifiant: str, mot_de_passe: str) -> None:
         """Ferme aussi les sessions : l'ancien mot de passe a pu fuir."""
@@ -304,7 +370,8 @@ class DepotComptes:
         """(session, expiration Unix, compte), ou ``None`` si refusé."""
         with self._base() as base:
             ligne = base.execute(
-                "SELECT compte_id, identifiant, pseudo, actif, mot_de_passe, email "
+                "SELECT compte_id, identifiant, pseudo, actif, mot_de_passe, email, "
+                "naissance "
                 "FROM comptes WHERE identifiant = ?",
                 (normaliser(identifiant),),
             ).fetchone()
@@ -314,7 +381,7 @@ class DepotComptes:
             return None
         if ligne is None or not ligne[3]:
             return None
-        compte = Compte(ligne[0], ligne[1], ligne[2], True, ligne[5])
+        compte = Compte(ligne[0], ligne[1], ligne[2], True, ligne[5], _date(ligne[6]))
         session = secrets.token_urlsafe(32)
         expire_a = int(self._horloge()) + DUREE_SESSION_S
         with self._base() as base:
@@ -334,7 +401,7 @@ class DepotComptes:
     def compte_de_session(self, session: str) -> Compte | None:
         with self._base() as base:
             ligne = base.execute(
-                "SELECT c.compte_id, c.identifiant, c.pseudo, c.email "
+                "SELECT c.compte_id, c.identifiant, c.pseudo, c.email, c.naissance "
                 "FROM sessions s "
                 "JOIN comptes c USING (compte_id) "
                 "WHERE s.empreinte = ? AND s.expire_a > ? AND c.actif = 1",
@@ -342,7 +409,7 @@ class DepotComptes:
             ).fetchone()
         if ligne is None:
             return None
-        return Compte(ligne[0], ligne[1], ligne[2], True, ligne[3])
+        return Compte(ligne[0], ligne[1], ligne[2], True, ligne[3], _date(ligne[4]))
 
     def fermer_session(self, session: str) -> None:
         with self._base() as base:

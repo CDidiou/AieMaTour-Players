@@ -100,17 +100,50 @@ Pour créer un thème, copier `themes/medieval/` et changer `theme.json` et les 
 
 ## Mode amusant
 
-Les personnages prennent le visage des joueurs. Les images de `portraits/references/` servent de modèle : préparez à partir d'un selfie `golem.png`, `mage.png`, etc. (images carrées ; les six ne sont pas obligatoires), dans un dossier **hors de Git**.
+Les personnages prennent le visage des joueurs. Il est réservé aux **comptes** : un invité ne voit aucun portrait. Mettre `mode_amusant: true` dans la fiche du serveur de `config/joueurs.yaml` et redémarrer ; tout le reste se fait sans redémarrage.
+
+### Âge
+
+Le joueur donne sa date de naissance à l'inscription. Un mineur, ou un compte sans date (créé avant cette version), peut activer le mode mais ne peut pas envoyer de selfie. La date est déclarative : rien ne la vérifie. Le joueur ne la saisit qu'une fois ; pour la corriger :
 
 ```bash
-uv run aiematour-joueurs portraits publier yoga chemin/vers/famille   # remplace la composition
-uv run aiematour-joueurs portraits lister [yoga]
-uv run aiematour-joueurs portraits retirer yoga [mage]                # un portrait, ou tous
+uv run aiematour-joueurs compte ajouter alice --naissance 1990-05-04
+uv run aiematour-joueurs compte naissance alice 1990-05-04   # mineur : selfie et portraits effacés
 ```
 
-Puis mettre `mode_amusant: true` dans la fiche du serveur de `config/joueurs.yaml` et redémarrer. La publication et le retrait, eux, se font sans redémarrage.
+### Des selfies aux portraits
 
-Ce sont des visages : ne publiez que ceux de personnes d'accord (avec un parent pour un enfant). Si le serveur de jeu accepte les invités, quiconque atteint ce serveur de joueurs peut les voir. Les fichiers sont dans `donnees/portraits/`.
+1. Depuis le client (Compte, « Mon selfie »), un majeur envoie sa photo après avoir accepté qu'elle soit confiée à l'administrateur et à un service d'intelligence artificielle externe.
+2. Récupérez-la, et faites-en des portraits à partir des modèles de `portraits/references/` (`golem.png`, `mage.png`, etc. : images carrées, les six ne sont pas obligatoires), dans un dossier **hors de Git**.
+3. Proposez-les : le joueur les accepte ou les refuse dans le client.
+4. Le joueur autorise ses portraits, serveur de jeu par serveur de jeu.
+5. Choisissez qui représente chaque personnage.
+
+```bash
+uv run aiematour-joueurs selfies lister
+uv run aiematour-joueurs selfies exporter alice chemin/vers/travail   # à supprimer ensuite
+uv run aiematour-joueurs portraits proposer alice chemin/vers/alice
+uv run aiematour-joueurs portraits representant yoga mage alice
+uv run aiematour-joueurs selfies effacer alice                        # photo, portraits, accords
+```
+
+La photo est effacée au bout de 90 jours. Les portraits acceptés restent jusqu'à ce que le joueur efface tout (`selfies effacer` fait de même).
+
+### Portraits sans selfie
+
+Vous pouvez aussi publier directement des portraits pour un serveur de jeu ; un représentant passe avant l'image publiée du même personnage.
+
+```bash
+uv run aiematour-joueurs portraits publier yoga chemin/vers/famille   # remplace la composition publiée
+uv run aiematour-joueurs portraits lister [yoga]
+uv run aiematour-joueurs portraits retirer yoga [mage]                # un personnage, ou tous
+```
+
+Ce sont des visages : ne publiez que ceux de personnes d'accord (avec un parent pour un enfant). Aucun droit n'est vérifié pour ces images-là.
+
+### Conservation
+
+Les selfies et les portraits sont dans `donnees/selfies/`, les portraits publiés dans `donnees/portraits/`. Deux effacements restent à votre charge : les **sauvegardes** qui contiennent ces dossiers, et les copies que vous avez exportées ou envoyées au service externe. Si le serveur est joignable depuis Internet, les photos ne doivent passer qu'en HTTPS.
 
 ## Instance privée
 

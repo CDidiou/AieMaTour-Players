@@ -8,20 +8,28 @@ import getpass
 import logging
 import os
 import sys
-from datetime import UTC, datetime
+import threading
+import time
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import uvicorn
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from aiematour_joueurs import cles
-from aiematour_joueurs.annuaire import Annuaire
+from aiematour_joueurs import amusant, cles
+from aiematour_joueurs.annuaire import Annuaire, autorise
 from aiematour_joueurs.api import creer_application
-from aiematour_joueurs.comptes import DepotComptes, ErreurCompte, generer_code
+from aiematour_joueurs.comptes import (
+    DepotComptes,
+    ErreurCompte,
+    generer_code,
+    majeur,
+)
 from aiematour_joueurs.config import Config, ErreurConfig, charger
 from aiematour_joueurs.limites import LimiteParAdresse
 from aiematour_joueurs.portraits import DepotPortraits
 from aiematour_joueurs.resultats import JournalResultats
+from aiematour_joueurs.selfies import DepotSelfies
 from aiematour_joueurs.themes import PERSONNAGES, DepotThemes
 from aiematour_joueurs.tickets import Emetteur
 
@@ -47,6 +55,12 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     ajouter = actions.add_parser("ajouter", help="créer un compte")
     ajouter.add_argument("identifiant")
     ajouter.add_argument("--pseudo", help="nom affiché en jeu (sinon l'identifiant)")
+    ajouter.add_argument("--naissance", type=date.fromisoformat, help="AAAA-MM-JJ")
+    naissance = actions.add_parser(
+        "naissance", help="enregistrer ou corriger la date de naissance"
+    )
+    naissance.add_argument("identifiant")
+    naissance.add_argument("date", type=date.fromisoformat, help="AAAA-MM-JJ")
     actions.add_parser("lister", help="lister les comptes")
     for nom, aide in (
         ("mot-de-passe", "changer le mot de passe et fermer les sessions"),
@@ -99,6 +113,27 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     retirer = actions.add_parser("retirer", help="retirer un portrait, ou tous")
     retirer.add_argument("instance")
     retirer.add_argument("personnage", nargs="?", choices=PERSONNAGES)
+    proposer = actions.add_parser(
+        "proposer", help="proposer à un joueur les portraits tirés de son selfie"
+    )
+    proposer.add_argument("identifiant")
+    proposer.add_argument("dossier", type=Path)
+    designer = actions.add_parser(
+        "representant", help="choisir le joueur qui représente un personnage"
+    )
+    designer.add_argument("instance")
+    designer.add_argument("personnage", choices=PERSONNAGES)
+    designer.add_argument("identifiant")
+
+    selfies = commandes.add_parser("selfies", help="selfies des joueurs")
+    actions = selfies.add_subparsers(dest="action", required=True)
+    actions.add_parser("lister", help="photos gardées et portraits de chacun")
+    exporter = actions.add_parser("exporter", help="copier une photo pour la traiter")
+    exporter.add_argument("identifiant")
+    exporter.add_argument("dossier", type=Path)
+    actions.add_parser(
+        "effacer", help="effacer la photo et les portraits d'un joueur"
+    ).add_argument("identifiant")
     resultats = commandes.add_parser("resultats", help="journal des duels")
     actions = resultats.add_subparsers(dest="action", required=True)
     actions.add_parser("lister", help="lister les résultats").add_argument(
@@ -184,14 +219,28 @@ def _compte(config: Config, arguments: argparse.Namespace) -> None:
         case "ajouter":
             pseudo = arguments.pseudo or arguments.identifiant
             compte = depot.ajouter(
-                arguments.identifiant, pseudo, _demander_mot_de_passe()
+                arguments.identifiant,
+                pseudo,
+                _demander_mot_de_passe(),
+                naissance=arguments.naissance,
             )
             print(f"Compte créé : {compte.identifiant} (pseudo « {compte.pseudo} »)")
         case "lister":
             for compte in depot.lister():
                 etat = "" if compte.actif else "  [désactivé]"
                 email = f"  <{compte.email}>" if compte.email else ""
-                print(f"{compte.identifiant:<32} {compte.pseudo}{email}{etat}")
+                ne = compte.naissance
+                jour = f"  né(e) le {ne.isoformat()}" if ne else "  âge inconnu"
+                print(f"{compte.identifiant:<32} {compte.pseudo}{email}{etat}{jour}")
+        case "naissance":
+            depot.corriger_naissance(arguments.identifiant, arguments.date)
+            if majeur(arguments.date, date.today()):
+                print("Enregistrée : compte majeur.")
+                return
+            # Un mineur n'a ni selfie ni portrait conservé.
+            compte = depot.trouver(arguments.identifiant)
+            DepotSelfies(Path(config.donnees.selfies)).effacer(compte.compte_id)
+            print("Enregistrée : compte mineur, selfie et portraits effacés.")
         case "mot-de-passe":
             depot.changer_mot_de_passe(arguments.identifiant, _demander_mot_de_passe())
             print("Mot de passe changé, sessions fermées.")
@@ -277,6 +326,15 @@ def _theme(config: Config, arguments: argparse.Namespace) -> None:
 
 def _portraits(config: Config, arguments: argparse.Namespace) -> None:
     depot = DepotPortraits(Path(config.donnees.portraits))
+    selfies = DepotSelfies(Path(config.donnees.selfies))
+    comptes = _depot(config)
+    if arguments.action == "proposer":
+        compte = comptes.trouver(arguments.identifiant)
+        if not majeur(compte.naissance, date.today()):
+            raise ErreurConfig("Ce joueur n'est pas déclaré majeur.")
+        proposes = selfies.proposer(compte.compte_id, arguments.dossier)
+        print(f"Proposés à {compte.identifiant} : {', '.join(proposes)}")
+        return
     serveurs = {s.instance_id: s for s in config.serveurs}
     instance = arguments.instance
     if instance is not None and instance not in serveurs:
@@ -290,15 +348,64 @@ def _portraits(config: Config, arguments: argparse.Namespace) -> None:
                     "Ils ne sont pas encore proposés : mettre « mode_amusant: true » "
                     "dans sa fiche, puis redémarrer."
                 )
+        case "representant":
+            compte = comptes.trouver(arguments.identifiant)
+            if not autorise(serveurs[instance], compte):
+                raise ErreurConfig("Ce serveur de jeu n'est pas ouvert à ce compte.")
+            selfies.designer(instance, arguments.personnage, compte.compte_id)
+            print(
+                f"{compte.identifiant} représente « {arguments.personnage} » "
+                f"sur {instance}."
+            )
         case "lister":
             for nom in [instance] if instance else serveurs:
-                presents = [p["personnage"] for p in depot.composition(nom)]
+                joueurs = amusant.representants(comptes, selfies, serveurs[nom])
+                manuels = {p["personnage"] for p in depot.composition(nom)}
+                presents = [
+                    f"{p} ({joueurs[p][0].identifiant})" if p in joueurs else p
+                    for p in PERSONNAGES
+                    if p in joueurs or p in manuels
+                ]
                 etat = "" if serveurs[nom].mode_amusant else "  (mode non autorisé)"
                 print(f"{nom:<16} {', '.join(presents) or 'aucun portrait'}{etat}")
         case "retirer":
-            if not depot.retirer(instance, arguments.personnage):
+            retires = depot.retirer(instance, arguments.personnage)
+            retires += selfies.liberer(instance, arguments.personnage)
+            if not retires:
                 raise ErreurConfig("Aucun portrait à retirer.")
             print("Retiré.")
+
+
+def _selfies(config: Config, arguments: argparse.Namespace) -> None:
+    selfies = DepotSelfies(Path(config.donnees.selfies))
+    comptes = _depot(config)
+    match arguments.action:
+        case "lister":
+            photos = {c: fin for c, _, fin in selfies.selfies()}
+            for compte in comptes.lister():
+                portraits = selfies.portraits(compte.compte_id)
+                if compte.compte_id not in photos and not portraits:
+                    continue
+                fin = photos.get(compte.compte_id)
+                photo = (
+                    "photo jusqu'au " + date.fromtimestamp(fin).isoformat()
+                    if fin
+                    else "photo effacée"
+                )
+                etats = ", ".join(f"{p['personnage']} ({p['etat']})" for p in portraits)
+                print(f"{compte.identifiant:<16} {photo:<28} {etats}".rstrip())
+        case "exporter":
+            compte = comptes.trouver(arguments.identifiant)
+            contenu = selfies.photo(compte.compte_id)
+            if contenu is None:
+                raise ErreurConfig("Pas de selfie en cours de conservation.")
+            arguments.dossier.mkdir(parents=True, exist_ok=True)
+            cible = arguments.dossier / f"{compte.identifiant}.jpg"
+            cible.write_bytes(contenu)
+            print(f"{cible} : à supprimer une fois les portraits faits.")
+        case "effacer":
+            selfies.effacer(comptes.trouver(arguments.identifiant).compte_id)
+            print("Photo et portraits effacés.")
 
 
 def _generer(config: Config) -> None:
@@ -309,6 +416,15 @@ def _generer(config: Config) -> None:
         raise ErreurConfig(f"{privee} existe déjà : rien n'a été modifié.") from None
     print(f"Clé privée   : {privee} (à ne jamais partager)")
     print(f"Clé publique : {publique} (à copier dans config/cles/ du serveur de jeu)")
+
+
+def _purger_chaque_heure(selfies: DepotSelfies) -> None:
+    while True:
+        time.sleep(3600)
+        try:
+            selfies.purger()
+        except Exception:
+            logger.exception("Purge des selfies impossible")
 
 
 def _servir(config: Config) -> None:
@@ -323,6 +439,9 @@ def _servir(config: Config) -> None:
     if not config.serveurs:
         logger.warning("Aucun serveur de jeu dans la configuration.")
     comptes = _depot(config)
+    selfies = DepotSelfies(Path(config.donnees.selfies))
+    # Les photos sont effacées à l'échéance même si personne ne demande rien.
+    threading.Thread(target=_purger_chaque_heure, args=(selfies,), daemon=True).start()
     if config.inscription.autorisee and not comptes.code_defini():
         logger.warning(
             "Inscription autorisée sans code d'invitation : elle sera refusée. "
@@ -341,6 +460,7 @@ def _servir(config: Config) -> None:
         config.inscription.autorisee,
         DepotThemes(Path(config.donnees.themes)),
         DepotPortraits(Path(config.donnees.portraits)),
+        selfies,
     )
     uvicorn.run(
         app,
@@ -372,6 +492,8 @@ def main(argv: list[str] | None = None) -> None:
             _theme(config, arguments)
         elif arguments.commande == "portraits":
             _portraits(config, arguments)
+        elif arguments.commande == "selfies":
+            _selfies(config, arguments)
         else:
             _servir(config)
     except (ErreurConfig, ValueError) as erreur:
