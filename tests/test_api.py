@@ -17,6 +17,7 @@ from aiematour_joueurs.api import creer_application
 from aiematour_joueurs.comptes import DUREE_SESSION_S, MOT_DE_PASSE_MIN, DepotComptes
 from aiematour_joueurs.config import Instance, Versions
 from aiematour_joueurs.limites import LimiteParAdresse
+from aiematour_joueurs.portraits import DepotPortraits
 from aiematour_joueurs.resultats import JournalResultats
 from aiematour_joueurs.themes import DepotThemes
 from aiematour_joueurs.tickets import Emetteur
@@ -59,6 +60,7 @@ def _client(
     version="godot-1.6.0",
     inscription=True,
     themes=None,
+    portraits=None,
 ):
     options = {} if horloge is None else {"horloge": horloge}
     app = creer_application(
@@ -73,6 +75,7 @@ def _client(
         LimiteParAdresse(5, 60.0, **options),
         inscription,
         themes or DepotThemes(Path(tempfile.mkdtemp())),
+        portraits or DepotPortraits(Path(tempfile.mkdtemp())),
     )
     en_tetes = {} if version is None else {"X-AieMaTour-Version": version}
     return TestClient(app, client=(adresse, 50000), headers=en_tetes)

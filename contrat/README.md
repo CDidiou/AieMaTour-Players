@@ -21,6 +21,10 @@ Le client annonce sa version par l'en-tête `X-AieMaTour-Version` ; trop ancien 
 
 `GET /v1/instances/{instance_id}/themes` liste les thèmes d'un serveur de jeu ; chaque publication a un manifeste immuable, dont les fichiers se téléchargent par leur empreinte (`GET /v1/fichiers/{sha256}`). Le client vérifie la taille et l'empreinte avant tout usage. Le manifeste ne contient que des identifiants logiques, jamais de chemin. Une ressource facultative absente d'un thème est prise dans le thème classique du client.
 
+## Portraits du Mode amusant
+
+`GET /v1/instances/{instance_id}/portraits` dit si le serveur de jeu propose le mode et donne la composition actuelle ; `…/portraits/{sha256}` en télécharge un. Mêmes droits que pour un ticket. Le client efface les portraits qui ne sont plus dans la composition.
+
 ## Vérification par le serveur de jeu
 
 Dans cet ordre, la première règle non respectée donne le code d'erreur.

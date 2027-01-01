@@ -20,8 +20,9 @@ from aiematour_joueurs.api import creer_application
 from aiematour_joueurs.comptes import DepotComptes, ErreurCompte, generer_code
 from aiematour_joueurs.config import Config, ErreurConfig, charger
 from aiematour_joueurs.limites import LimiteParAdresse
+from aiematour_joueurs.portraits import DepotPortraits
 from aiematour_joueurs.resultats import JournalResultats
-from aiematour_joueurs.themes import DepotThemes
+from aiematour_joueurs.themes import PERSONNAGES, DepotThemes
 from aiematour_joueurs.tickets import Emetteur
 
 logger = logging.getLogger("aiematour_joueurs")
@@ -87,6 +88,17 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     choix.add_argument(
         "--oublier", action="store_true", help="revenir à la configuration"
     )
+    portraits = commandes.add_parser("portraits", help="portraits du Mode amusant")
+    actions = portraits.add_subparsers(dest="action", required=True)
+    publier = actions.add_parser("publier", help="remplacer les portraits d'un serveur")
+    publier.add_argument("instance")
+    publier.add_argument("dossier", type=Path)
+    actions.add_parser("lister", help="personnages surchargés").add_argument(
+        "instance", nargs="?"
+    )
+    retirer = actions.add_parser("retirer", help="retirer un portrait, ou tous")
+    retirer.add_argument("instance")
+    retirer.add_argument("personnage", nargs="?", choices=PERSONNAGES)
     resultats = commandes.add_parser("resultats", help="journal des duels")
     actions = resultats.add_subparsers(dest="action", required=True)
     actions.add_parser("lister", help="lister les résultats").add_argument(
@@ -263,6 +275,32 @@ def _theme(config: Config, arguments: argparse.Namespace) -> None:
             print("Thème retiré.")
 
 
+def _portraits(config: Config, arguments: argparse.Namespace) -> None:
+    depot = DepotPortraits(Path(config.donnees.portraits))
+    serveurs = {s.instance_id: s for s in config.serveurs}
+    instance = arguments.instance
+    if instance is not None and instance not in serveurs:
+        raise ErreurConfig(f"Serveur de jeu inconnu : {instance}")
+    match arguments.action:
+        case "publier":
+            publies = depot.publier(instance, arguments.dossier)
+            print(f"Portraits publiés sur {instance} : {', '.join(publies)}")
+            if not serveurs[instance].mode_amusant:
+                print(
+                    "Ils ne sont pas encore proposés : mettre « mode_amusant: true » "
+                    "dans sa fiche, puis redémarrer."
+                )
+        case "lister":
+            for nom in [instance] if instance else serveurs:
+                presents = [p["personnage"] for p in depot.composition(nom)]
+                etat = "" if serveurs[nom].mode_amusant else "  (mode non autorisé)"
+                print(f"{nom:<16} {', '.join(presents) or 'aucun portrait'}{etat}")
+        case "retirer":
+            if not depot.retirer(instance, arguments.personnage):
+                raise ErreurConfig("Aucun portrait à retirer.")
+            print("Retiré.")
+
+
 def _generer(config: Config) -> None:
     privee = Path(config.tickets.cle_privee)
     try:
@@ -302,6 +340,7 @@ def _servir(config: Config) -> None:
         LimiteParAdresse(ESSAIS_PAR_MINUTE, 60.0),
         config.inscription.autorisee,
         DepotThemes(Path(config.donnees.themes)),
+        DepotPortraits(Path(config.donnees.portraits)),
     )
     uvicorn.run(
         app,
@@ -331,6 +370,8 @@ def main(argv: list[str] | None = None) -> None:
             _inscription(config, arguments)
         elif arguments.commande == "theme":
             _theme(config, arguments)
+        elif arguments.commande == "portraits":
+            _portraits(config, arguments)
         else:
             _servir(config)
     except (ErreurConfig, ValueError) as erreur:

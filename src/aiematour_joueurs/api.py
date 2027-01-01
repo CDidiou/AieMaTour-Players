@@ -27,6 +27,7 @@ from aiematour_joueurs.comptes import (
 )
 from aiematour_joueurs.config import IDENTIFIANT_INSTANCE, Instance, Versions
 from aiematour_joueurs.limites import LimiteParAdresse
+from aiematour_joueurs.portraits import DepotPortraits
 from aiematour_joueurs.resultats import JournalResultats, ResultatRefuse, verifier
 from aiematour_joueurs.themes import EMPREINTE, IDENTIFIANT_THEME, DepotThemes
 from aiematour_joueurs.tickets import Emetteur
@@ -131,6 +132,7 @@ def creer_application(
     limite_inscriptions: LimiteParAdresse,
     inscription_autorisee: bool,
     themes: DepotThemes,
+    portraits: DepotPortraits,
 ) -> FastAPI:
     app = FastAPI(title="AieMaTour - serveur de joueurs", openapi_url=None)
 
@@ -309,7 +311,9 @@ def creer_application(
         # La liste des comptes autorisés ne sort jamais du serveur.
         return {
             "serveurs": [
-                s.model_dump(exclude={"comptes_autorises", "cle_publique"})
+                s.model_dump(
+                    exclude={"comptes_autorises", "cle_publique", "mode_amusant"}
+                )
                 for s in annuaire.pour(compte)
             ]
         }
@@ -361,6 +365,35 @@ def creer_application(
         if chemin is None:
             raise Refus(404, "fichier_inconnu", "Fichier absent.")
         return FileResponse(chemin, media_type="application/octet-stream")
+
+    # Des visages : mêmes droits que pour un ticket, jamais par la route publique.
+    @app.get("/v1/instances/{instance_id}/portraits", dependencies=A_JOUR)
+    def liste_portraits(
+        instance_id: Identifiant, compte: Facultatif
+    ) -> dict[str, object]:
+        instance = instance_ouverte(instance_id, compte)
+        composition = (
+            portraits.composition(instance_id) if instance.mode_amusant else []
+        )
+        return {"disponible": instance.mode_amusant, "portraits": composition}
+
+    @app.get("/v1/instances/{instance_id}/portraits/{empreinte}", dependencies=A_JOUR)
+    def portrait(
+        instance_id: Identifiant,
+        empreinte: Annotated[str, Path(pattern=EMPREINTE)],
+        compte: Facultatif,
+    ) -> FileResponse:
+        instance = instance_ouverte(instance_id, compte)
+        chemin = (
+            portraits.fichier(instance_id, empreinte) if instance.mode_amusant else None
+        )
+        if chemin is None:
+            raise Refus(404, "fichier_inconnu", "Fichier absent.")
+        return FileResponse(
+            chemin,
+            media_type="image/webp",
+            headers={"Cache-Control": "private, no-store"},
+        )
 
     @app.post("/v1/tickets", dependencies=A_JOUR)
     def tickets(

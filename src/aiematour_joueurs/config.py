@@ -45,6 +45,8 @@ class Donnees(_Strict):
     base: str = Field(default="donnees/joueurs.db", min_length=1)
     # Thèmes publiés : leur liste et leurs fichiers.
     themes: str = Field(default="donnees/themes", min_length=1)
+    # Portraits du Mode amusant : des visages, à ne jamais versionner.
+    portraits: str = Field(default="donnees/portraits", min_length=1)
 
 
 class Inscription(_Strict):
@@ -69,6 +71,9 @@ class Instance(_Strict):
     adresses: list[Annotated[str, Field(pattern=r"^wss?://\S+$")]] = Field(min_length=1)
     invites_acceptes: bool = True
     code_invite_requis: bool = True
+    # Mode amusant : les portraits publiés sont proposés aux joueurs de ce serveur,
+    # invités compris.
+    mode_amusant: bool = False
     # Instance privée : les seuls identifiants admis. Absent : tous les comptes.
     comptes_autorises: list[str] | None = None
     # Clé publique (PEM) qui vérifie les résultats de cette instance. Absente :

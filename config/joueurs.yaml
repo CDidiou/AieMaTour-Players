@@ -32,11 +32,14 @@ serveurs:
     # autre appareil, mettre ici l'adresse réseau du serveur de jeu (ws://192.168.x.y:8765).
     adresses:
       - ws://127.0.0.1:8765
-    invites_acceptes: true
+    invites_acceptes: false
     code_invite_requis: true   # affiché par le client ; le serveur de jeu décide
     # Résultats des duels : clé publique créée par « aiematour-serveur --generer-cle »
     # sur le serveur de jeu, puis copiée ici. Sans elle, ses résultats sont refusés.
     cle_publique: cles_instances/yoga.pem
+    # Mode amusant : propose aux joueurs, invités compris, les portraits publiés par
+    # « aiematour-joueurs portraits publier ».
+    mode_amusant: true
   - instance_id: club
     nom: AieMaTour du club
     adresses: [wss://aiematour.duckdns.org:16880]

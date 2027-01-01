@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AieMaTour - serveur de joueurs
-  version: "1.3"
+  version: "1.4"
   description: >
     API du serveur de joueurs. JSON en UTF-8. HTTPS en production ; http:// est
     toléré en développement sur le réseau local. Une session de compte se
@@ -329,6 +329,60 @@ paths:
             application/octet-stream: {}
         "400": {$ref: "#/components/responses/Erreur"}
         "404": {$ref: "#/components/responses/Erreur"}
+  /v1/instances/{instance_id}/portraits:
+    get:
+      summary: Portraits du Mode amusant d'un serveur de jeu
+      description: >
+        Mêmes droits que pour un ticket. « disponible » est faux quand le serveur de
+        jeu ne propose pas le mode ; le client efface alors les portraits gardés.
+      security: [{}, {session: []}]
+      parameters:
+        - {$ref: "#/components/parameters/Version"}
+        - {name: instance_id, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9-]{3,32}$"}}
+      responses:
+        "200":
+          description: Composition actuelle ; un personnage absent garde l'image du thème
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [disponible, portraits]
+                properties:
+                  disponible: {type: boolean}
+                  portraits:
+                    type: array
+                    maxItems: 6
+                    items:
+                      type: object
+                      required: [personnage, format, taille, sha256]
+                      properties:
+                        personnage: {enum: [golem, ninja, archer, dragon, pirate, mage]}
+                        format: {const: webp}
+                        taille: {type: integer, minimum: 1, maximum: 30720}
+                        sha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+        "400": {$ref: "#/components/responses/Erreur"}
+        "401": {$ref: "#/components/responses/Erreur"}
+        "403": {$ref: "#/components/responses/Erreur"}
+        "404": {$ref: "#/components/responses/Erreur"}
+        "426": {$ref: "#/components/responses/Erreur"}
+  /v1/instances/{instance_id}/portraits/{empreinte}:
+    get:
+      summary: Un portrait de la composition actuelle
+      security: [{}, {session: []}]
+      parameters:
+        - {$ref: "#/components/parameters/Version"}
+        - {name: instance_id, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9-]{3,32}$"}}
+        - {name: empreinte, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{64}$"}}
+      responses:
+        "200":
+          description: Image WebP
+          content:
+            image/webp: {schema: {type: string, format: binary}}
+        "400": {$ref: "#/components/responses/Erreur"}
+        "401": {$ref: "#/components/responses/Erreur"}
+        "403": {$ref: "#/components/responses/Erreur"}
+        "404": {$ref: "#/components/responses/Erreur"}
+        "426": {$ref: "#/components/responses/Erreur"}
 components:
   parameters:
     Version:

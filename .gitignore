@@ -15,4 +15,7 @@ cles_instances/
 .env
 # Comptes et sessions
 donnees/
+# Les portraits de vraies personnes ne sont jamais versionnés : seules les références.
+portraits/*
+!portraits/references/
 portraits/references/*_original.png

@@ -98,6 +98,20 @@ Pour créer un thème, copier `themes/medieval/` et changer `theme.json` et les 
 
 `theme defaut` choisit, sans redémarrage, le thème des joueurs qui n'ont rien choisi. Il prend le pas sur `theme_defaut` de `config/joueurs.yaml` jusqu'à `--oublier`. Les thèmes publiés sont dans `donnees/themes/` : les sauvegarder avec la base.
 
+## Mode amusant
+
+Les personnages prennent le visage des joueurs. Les images de `portraits/references/` servent de modèle : préparez à partir d'un selfie `golem.png`, `mage.png`, etc. (images carrées ; les six ne sont pas obligatoires), dans un dossier **hors de Git**.
+
+```bash
+uv run aiematour-joueurs portraits publier yoga chemin/vers/famille   # remplace la composition
+uv run aiematour-joueurs portraits lister [yoga]
+uv run aiematour-joueurs portraits retirer yoga [mage]                # un portrait, ou tous
+```
+
+Puis mettre `mode_amusant: true` dans la fiche du serveur de `config/joueurs.yaml` et redémarrer. La publication et le retrait, eux, se font sans redémarrage.
+
+Ce sont des visages : ne publiez que ceux de personnes d'accord (avec un parent pour un enfant). Si le serveur de jeu accepte les invités, quiconque atteint ce serveur de joueurs peut les voir. Les fichiers sont dans `donnees/portraits/`.
+
 ## Instance privée
 
 Dans `config/joueurs.yaml`, réserver un serveur de jeu à certains comptes :
